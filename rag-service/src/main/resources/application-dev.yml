@@ -1,0 +1,10 @@
+# Local development only. This value is not a credential: it exists so a developer can run the
+# service without an identity provider. Never enable the dev profile in a deployed environment.
+contexthub:
+  security:
+    jwt:
+      secret: ${CONTEXTHUB_JWT_SECRET:contexthub-local-dev-secret-please-change-32bytes}
+
+logging:
+  level:
+    com.contexthub: DEBUG

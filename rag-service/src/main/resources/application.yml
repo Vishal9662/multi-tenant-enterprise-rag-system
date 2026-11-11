@@ -1,14 +1,38 @@
 spring:
   application:
     name: rag-service
+  # Serve each request on a virtual thread (Java 21). The RAG path is I/O-bound — DB queries,
+  # embedding calls, LLM calls — so cheap blocking code scales without a reactive rewrite.
+  # TenantContext and the tenantId MDC stay correct: each request still gets its own thread.
+  # See ADR-0005.
+  threads:
+    virtual:
+      enabled: true
   servlet:
     multipart:
       max-file-size: 25MB
       max-request-size: 30MB
 server:
   port: 8081
+
+contexthub:
+  security:
+    jwt:
+      # Deployed environments verify tokens against the issuer's JWKS endpoint.
+      jwk-set-uri: ${CONTEXTHUB_JWT_JWK_SET_URI:}
+      # Development-only HS256 secret. Empty by default so a missing trust anchor fails fast.
+      secret: ${CONTEXTHUB_JWT_SECRET:}
+
 management:
   endpoints:
     web:
       exposure:
         include: health,info
+
+logging:
+  level:
+    com.contexthub: INFO
+  pattern:
+    # tenantId comes from MDC, set by TenantContextFilter. Requests that fail before tenant
+    # resolution log "--", which makes those lines easy to spot.
+    console: "%d{HH:mm:ss.SSS} %-5level [%X{tenantId:--}] %logger{36} - %msg%n"

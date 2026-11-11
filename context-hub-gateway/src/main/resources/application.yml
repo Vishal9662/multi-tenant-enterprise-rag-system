@@ -6,14 +6,23 @@ spring:
       server:
         webflux:
           routes:
-            - id: rag-service
+            - id: rag-api
               uri: ${RAG_SERVICE_URL:http://localhost:8081}
               predicates:
                 - Path=/api/v1/rag/**
               filters:
-                - StripPrefix=2
+                # Public path /api/v1/rag/** maps onto the API's /api/v1/** surface.
+                - 'RewritePath=/api/v1/rag/(?<segment>.*), /api/v1/$\{segment}'
+                # Tenant identity must come from the token only (ADR-0002): drop client headers.
+                - RemoveRequestHeader=X-Tenant-Id
 server:
   port: 8080
+
+contexthub:
+  security:
+    jwt:
+      jwk-set-uri: ${CONTEXTHUB_JWT_JWK_SET_URI:}
+      secret: ${CONTEXTHUB_JWT_SECRET:}
 
 management:
   endpoints:
