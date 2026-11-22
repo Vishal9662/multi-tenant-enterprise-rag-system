@@ -28,7 +28,7 @@ stack, and to pair with virtual threads on `rag-service` — or stay on WebFlux?
 
 ## Decision
 
-Keep **Server WebFlux** for `context-hub-gateway`. Do not migrate to Server Web MVC.
+Keep **Server WebFlux** for `rag-gateway`. Do not migrate to Server Web MVC.
 
 Two facts drive it:
 
@@ -74,7 +74,7 @@ Two facts drive it:
 
 - Gateway tests continue to prove the route rewrite (`/api/v1/rag/**` → `/api/v1/**`), that an
   inbound `X-Tenant-Id` is dropped, and that a token-less request gets `401`.
-- `mvn dependency:tree` for `context-hub-gateway` shows no servlet starter (no Tomcat /
+- `mvn dependency:tree` for `rag-gateway` shows no servlet starter (no Tomcat /
   `spring-boot-starter-web`).
 - A streaming smoke test (SSE) through the gateway to a stub downstream succeeds before the chat
   endpoint streams for real.

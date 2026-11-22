@@ -1,6 +1,6 @@
 # Architecture Decision Records
 
-Every significant technical decision in ContextHub is recorded here as a short, immutable
+Every significant technical decision in VHG Intelligence is recorded here as a short, immutable
 document: the context, the decision, the consequences, and the alternatives we rejected.
 
 The goal is that a reader — or an interviewer — can see *why* the system looks the way it does,

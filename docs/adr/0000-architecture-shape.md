@@ -7,7 +7,7 @@
 
 ## Context
 
-ContextHub ingests tenant-owned documents asynchronously and answers questions synchronously.
+VHG Intelligence ingests tenant-owned documents asynchronously and answers questions synchronously.
 The two workloads differ sharply:
 
 | | Ingestion | Query |
@@ -27,10 +27,10 @@ independent driver (scaling, ownership, release cadence, isolation).
 
 Run **three deployables**:
 
-1. **`context-hub-gateway`** — edge concerns only: authentication, tenant extraction, routing,
+1. **`rag-gateway`** — edge concerns only: authentication, tenant extraction, routing,
    request IDs, rate limiting. No business logic.
-2. **`rag-api`** — the synchronous API (currently `rag-service`): document upload/metadata,
-   chat/retrieval. Internally modular: `ingestion`, `retrieval`, `chat`, `tenant`.
+2. **`rag-api`** — the synchronous API (Maven module `rag-service`; name kept per D13): document
+   upload/metadata, chat/retrieval. Internally modular: `ingestion`, `retrieval`, `chat`, `tenant`.
 3. **`ingestion-worker`** — Kafka consumer that parses, chunks, embeds, and persists chunks.
    No public HTTP surface.
 

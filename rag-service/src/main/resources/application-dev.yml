@@ -1,10 +1,22 @@
-# Local development only. This value is not a credential: it exists so a developer can run the
-# service without an identity provider. Never enable the dev profile in a deployed environment.
-contexthub:
+# Local development only. These are not credentials: they match the defaults created by
+# docker-compose.yml (docker/postgres/init/01-roles.sh). Never enable the dev profile in a
+# deployed environment.
+vhg:
   security:
     jwt:
-      secret: ${CONTEXTHUB_JWT_SECRET:contexthub-local-dev-secret-please-change-32bytes}
+      secret: ${VHG_JWT_SECRET:vhg-local-dev-secret-please-change-32bytes}
+
+spring:
+  datasource:
+    url: ${VHG_DB_URL:jdbc:postgresql://localhost:5432/vhg}
+    # The application never owns the tables, so RLS policies apply to it (ADR-0001).
+    username: ${VHG_DB_APP_USER:vhg_app}
+    password: ${VHG_DB_APP_PASSWORD:vhg-local-app-password}
+  flyway:
+    # DDL runs as the owner; the app role cannot create or alter objects.
+    user: ${VHG_DB_OWNER:vhg_owner}
+    password: ${VHG_DB_OWNER_PASSWORD:vhg-local-owner-password}
 
 logging:
   level:
-    com.contexthub: DEBUG
+    com.vhgintelligence: DEBUG

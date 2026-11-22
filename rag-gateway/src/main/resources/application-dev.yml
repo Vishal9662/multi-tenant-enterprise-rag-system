@@ -1,0 +1,10 @@
+# Local development only. This value is not a credential: it lets a developer run the edge
+# without an identity provider. Never enable the dev profile in a deployed environment.
+vhg:
+  security:
+    jwt:
+      secret: ${VHG_JWT_SECRET:vhg-local-dev-secret-please-change-32bytes}
+
+logging:
+  level:
+    com.vhgintelligence: DEBUG

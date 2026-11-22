@@ -12,16 +12,27 @@ spring:
     multipart:
       max-file-size: 25MB
       max-request-size: 30MB
+  # Persistence (Phase 2, ADR-0001). The application connects as a non-owner role with no DDL
+  # rights; Flyway migrates as the schema owner. Empty defaults so a missing configuration fails
+  # loudly instead of silently using someone else's credentials.
+  datasource:
+    url: ${VHG_DB_URL:}
+    username: ${VHG_DB_APP_USER:}
+    password: ${VHG_DB_APP_PASSWORD:}
+  flyway:
+    user: ${VHG_DB_OWNER:}
+    password: ${VHG_DB_OWNER_PASSWORD:}
+    locations: classpath:db/migration
 server:
   port: 8081
 
-contexthub:
+vhg:
   security:
     jwt:
       # Deployed environments verify tokens against the issuer's JWKS endpoint.
-      jwk-set-uri: ${CONTEXTHUB_JWT_JWK_SET_URI:}
+      jwk-set-uri: ${VHG_JWT_JWK_SET_URI:}
       # Development-only HS256 secret. Empty by default so a missing trust anchor fails fast.
-      secret: ${CONTEXTHUB_JWT_SECRET:}
+      secret: ${VHG_JWT_SECRET:}
 
 management:
   endpoints:
@@ -31,7 +42,7 @@ management:
 
 logging:
   level:
-    com.contexthub: INFO
+    com.vhgintelligence: INFO
   pattern:
     # tenantId comes from MDC, set by TenantContextFilter. Requests that fail before tenant
     # resolution log "--", which makes those lines easy to spot.

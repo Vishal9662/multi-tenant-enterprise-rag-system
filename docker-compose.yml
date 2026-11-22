@@ -1,0 +1,38 @@
+# Local infrastructure: PostgreSQL with pgvector (Phase 2, ADR-0001).
+#
+# Two roles are created by docker/postgres/init/01-roles.sh on first start:
+#   ${VHG_DB_OWNER} owner: runs migrations (DDL), owns the schema and tables
+#   ${VHG_DB_APP_USER}  application: DML only, no BYPASSRLS, not the table owner, so RLS applies
+#
+# The defaults are local development values, not credentials (same convention as
+# application-dev.yml). Override them with environment variables if you need to.
+# NOTE: init scripts run only when the data volume is empty. To re-run them, remove the volume:
+#   docker compose down -v
+
+name: vhg-intelligence
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    container_name: vhg-postgres
+    environment:
+      POSTGRES_DB: ${VHG_DB_NAME:-vhg}
+      POSTGRES_USER: ${VHG_DB_OWNER:-vhg_owner}
+      POSTGRES_PASSWORD: ${VHG_DB_OWNER_PASSWORD:-vhg-local-owner-password}
+      VHG_APP_ROLE: ${VHG_DB_APP_USER:-vhg_app}
+      VHG_APP_PASSWORD: ${VHG_DB_APP_PASSWORD:-vhg-local-app-password}
+    ports:
+      - "${VHG_DB_PORT:-5432}:5432"
+    volumes:
+      - vhg-postgres-data:/var/lib/postgresql/data
+      - ./docker/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      # Survives the image's temporary init-phase server, which answers on the unix socket only.
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB} -h 127.0.0.1"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+volumes:
+  vhg-postgres-data:

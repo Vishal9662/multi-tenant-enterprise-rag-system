@@ -6,7 +6,7 @@
 
 ## Context
 
-ContextHub stores documents and their vector chunks for many organizations in one platform.
+VHG Intelligence stores documents and their vector chunks for many organizations in one platform.
 A cross-tenant read is the worst possible failure: it is a security incident, not a bug.
 Isolation must therefore survive human error — a forgotten `WHERE tenant_id = ?` should not
 leak data.
@@ -19,7 +19,7 @@ Three industry models exist:
 | **Bridge** (schema per tenant) | Stronger, DB-enforced by namespace | Low | N migrations per change | Dozens of tenants needing custom schema |
 | **Silo** (database per tenant) | Physical | High | N deployments | Regulated, few, large tenants |
 
-ContextHub targets many organizations of modest size on a single deployment, with tenant
+VHG Intelligence targets many organizations of modest size on a single deployment, with tenant
 isolation as a *product* requirement rather than a per-customer infrastructure commitment.
 
 ## Decision

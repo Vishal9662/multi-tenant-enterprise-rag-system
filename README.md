@@ -1,8 +1,8 @@
-# ContextHub — Multi-Tenant Enterprise RAG Platform
+# VHG Intelligence — Multi-Tenant Enterprise RAG Platform
 
 **A secure, scalable, production-oriented Retrieval-Augmented Generation (RAG) platform for enterprise knowledge systems.**
 
-ContextHub explores how organizations can securely ingest, manage, and query their own knowledge through AI, with an architectural focus on tenant isolation, asynchronous processing, reliability, and independent scalability.
+VHG Intelligence explores how organizations can securely ingest, manage, and query their own knowledge through AI, with an architectural focus on tenant isolation, asynchronous processing, reliability, and independent scalability.
 
 > **Architecture status:** The diagrams describe the intended target architecture. Specific capabilities and production guarantees should be considered implemented only when supported by code, tests, and deployment evidence.
 
@@ -12,7 +12,7 @@ Build an enterprise knowledge platform that transforms internal documents into a
 
 ## Purpose and Goals
 
-ContextHub aims to demonstrate the engineering principles behind enterprise RAG beyond a basic chatbot:
+VHG Intelligence aims to demonstrate the engineering principles behind enterprise RAG beyond a basic chatbot:
 
 - Tenant isolation enforced across document processing, storage, and retrieval.
 - Asynchronous document ingestion that decouples uploads from processing.
@@ -22,8 +22,8 @@ ContextHub aims to demonstrate the engineering principles behind enterprise RAG 
 - Observable, measurable, and extensible architecture.
 
 ## Architecture at a Glance
-![contexthub-architecture-overview.png](../../contexthub-architecture-overview.png)
-ContextHub architecture overview
+![vhg-architecture-overview.png](../../vhg-architecture-overview.png)
+VHG Intelligence architecture overview
 
 The target design uses independently deployable services for distinct responsibilities. Kafka decouples document ingestion from processing, while the query path remains synchronous to support low-latency interactions.
 
@@ -167,4 +167,4 @@ The architecture is intended to support independent worker scaling, Kafka backlo
 
 ---
 
-**ContextHub** — Engineering enterprise knowledge systems with secure multi-tenancy, distributed processing, and reliable AI retrieval.
+**VHG Intelligence** — Engineering enterprise knowledge systems with secure multi-tenancy, distributed processing, and reliable AI retrieval.
