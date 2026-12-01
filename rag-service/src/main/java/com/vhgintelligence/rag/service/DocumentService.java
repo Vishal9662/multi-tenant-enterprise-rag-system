@@ -1,0 +1,182 @@
+package com.vhgintelligence.rag.service;
+
+import com.vhgintelligence.rag.dto.IngestionResponse;
+import com.vhgintelligence.rag.persistence.DocumentRecord;
+import com.vhgintelligence.rag.persistence.DocumentRepository;
+import com.vhgintelligence.rag.persistence.DocumentStatus;
+import com.vhgintelligence.rag.persistence.OutboxRepository;
+import com.vhgintelligence.rag.persistence.TenantJdbcExecutor;
+import com.vhgintelligence.rag.storage.DocumentObjectStore;
+import com.vhgintelligence.rag.tenant.TenantId;
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.UUID;
+
+import com.vhgintelligence.rag.util.Constants;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.server.ResponseStatusException;
+
+@Service
+public class DocumentService {
+
+    private static final Logger log = LoggerFactory.getLogger(DocumentService.class);
+    private static final String DEFAULT_CONTENT_TYPE = "application/octet-stream";
+
+    private final TenantJdbcExecutor tenantJdbcExecutor;
+    private final DocumentRepository documentRepository;
+    private final DocumentObjectStore objectStore;
+    private final OutboxRepository outboxRepository;
+
+    public DocumentService(TenantJdbcExecutor tenantJdbcExecutor,
+                           DocumentRepository documentRepository,
+                           DocumentObjectStore objectStore,
+                           OutboxRepository outboxRepository) {
+        this.tenantJdbcExecutor = tenantJdbcExecutor;
+        this.documentRepository = documentRepository;
+        this.objectStore = objectStore;
+        this.outboxRepository = outboxRepository;
+    }
+
+    public IngestionResponse upload(TenantId tenantId, MultipartFile file) {
+        if (file == null || file.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A non-empty file is required");
+        }
+        String filename = file.getOriginalFilename();
+        if (filename == null || filename.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A filename is required");
+        }
+
+        UUID documentId = UUID.randomUUID();
+        String objectKey = "tenants/" + tenantId + "/documents/" + documentId + "/original";
+        String contentType = file.getContentType() == null || file.getContentType().isBlank()
+                ? DEFAULT_CONTENT_TYPE : file.getContentType();
+        DocumentRecord document = new DocumentRecord(documentId, tenantId.value(), filename,
+                contentType, file.getSize(), DocumentStatus.UPLOADING, objectKey, null);
+
+        tenantJdbcExecutor.execute(tenantId, jdbc -> {
+            documentRepository.insert(jdbc, document);
+            return null;
+        });
+
+        boolean objectStored = false;
+        try (InputStream input = file.getInputStream()) {
+            objectStore.put(objectKey, input, file.getSize(), contentType);
+            objectStored = true;
+            log.info("Original document stored: tenantId={} documentId={} sizeBytes={}",
+                    tenantId, documentId, file.getSize());
+        } catch (IOException | RuntimeException ex) {
+            if (objectStored) {
+                try {
+                    objectStore.delete(objectKey);
+                } catch (RuntimeException cleanupFailure) {
+                    ex.addSuppressed(cleanupFailure);
+                    log.error("Could not clean up document object after upload stream failure: tenantId={} documentId={}",
+                            tenantId, documentId, cleanupFailure);
+                }
+            }
+            markFailed(tenantId, documentId, Constants.OBJECT_STORAGE_FAILURE, ex);
+            log.error("Document upload failed: tenantId={} documentId={} sizeBytes={}",
+                    tenantId, documentId, file.getSize(), ex);
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                    "Document storage is unavailable", ex);
+        }
+
+        try {
+            tenantJdbcExecutor.execute(tenantId, jdbc -> {
+                if (!documentRepository.updateStatus(jdbc, tenantId.value(), documentId,
+                        DocumentStatus.STORED, null)) {
+                    throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Document not found");
+                }
+                outboxRepository.insertDocumentStored(jdbc, tenantId.value(), documentId);
+                return null;
+            });
+        } catch (RuntimeException databaseFailure) {
+            if (objectStored) {
+                try {
+                    objectStore.delete(objectKey);
+                } catch (RuntimeException cleanupFailure) {
+                    databaseFailure.addSuppressed(cleanupFailure);
+                    log.error("Orphaned document object after metadata update failure: tenantId={} documentId={}",
+                            tenantId, documentId, cleanupFailure);
+                }
+            }
+            markFailed(tenantId, documentId, Constants.METADATA_UPDATE_FAILURE,
+                    databaseFailure);
+            throw databaseFailure;
+        }
+
+        log.info("Document upload completed: tenantId={} documentId={} status={}",
+                tenantId, documentId, DocumentStatus.STORED);
+        log.info("Document ingestion event queued: tenantId={} documentId={} eventType=DOCUMENT_STORED",
+                tenantId, documentId);
+        return new IngestionResponse(documentId, filename, file.getSize(), DocumentStatus.STORED.name());
+    }
+
+    public IngestionResponse delete(TenantId tenantId, UUID documentId) {
+        DocumentRecord document = tenantJdbcExecutor.execute(tenantId,
+                jdbc -> documentRepository.findById(jdbc, tenantId.value(), documentId)
+                        .orElseThrow(() -> new ResponseStatusException(
+                                HttpStatus.NOT_FOUND, "Document not found")));
+
+        if (document.status() == DocumentStatus.DELETED) {
+            return response(document);
+        }
+        if (document.storageKey() == null || document.storageKey().isBlank()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Document has no original object in storage");
+        }
+
+        updateStatus(tenantId, documentId, DocumentStatus.DELETE_PENDING, null);
+        try {
+            objectStore.delete(document.storageKey());
+        } catch (RuntimeException ex) {
+            log.error("Document object deletion failed: tenantId={} documentId={}",
+                    tenantId, documentId, ex);
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                    "Document deletion is pending; retry later", ex);
+        }
+
+        tenantJdbcExecutor.execute(tenantId, jdbc -> {
+            documentRepository.deleteChunks(jdbc, tenantId.value(), documentId);
+            if (!documentRepository.updateStatus(jdbc, tenantId.value(), documentId,
+                    DocumentStatus.DELETED, null)) {
+                throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Document not found");
+            }
+            return null;
+        });
+
+        log.info("Document deleted: tenantId={} documentId={}", tenantId, documentId);
+        return new IngestionResponse(documentId, document.filename(), document.sizeBytes(),
+                DocumentStatus.DELETED.name());
+    }
+
+    private void updateStatus(TenantId tenantId, UUID documentId,
+                              DocumentStatus status, String failureReason) {
+        tenantJdbcExecutor.execute(tenantId, jdbc -> {
+            if (!documentRepository.updateStatus(jdbc, tenantId.value(), documentId,
+                    status, failureReason)) {
+                throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Document not found");
+            }
+            return null;
+        });
+    }
+
+    private void markFailed(TenantId tenantId, UUID documentId, String reason, Throwable originalFailure) {
+        try {
+            updateStatus(tenantId, documentId, DocumentStatus.FAILED, reason);
+        } catch (RuntimeException statusFailure) {
+            originalFailure.addSuppressed(statusFailure);
+            log.error("Could not persist document failure state: tenantId={} documentId={}",
+                    tenantId, documentId, statusFailure);
+        }
+    }
+
+    private IngestionResponse response(DocumentRecord document) {
+        return new IngestionResponse(document.id(), document.filename(), document.sizeBytes(),
+                document.status().name());
+    }
+}

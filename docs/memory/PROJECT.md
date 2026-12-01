@@ -19,12 +19,15 @@ asynchronously, and answer questions grounded in tenant-authorized content with 
 | Build | Maven multi-module (`com.vhgintelligence:vhg-multi-tenant-rag-system:0.0.1-SNAPSHOT`) |
 | Security | Spring Security OAuth2 resource server (JWT) |
 | JSON | Jackson 3 (`tools.jackson.*` — Boot 4 default, not `com.fasterxml.jackson`) |
-| Planned storage | PostgreSQL + pgvector |
+| Storage | PostgreSQL + pgvector for metadata/chunks; SeaweedFS via S3 API for original files (local) |
+| S3 client | AWS SDK for Java 2.x |
 | Database (local) | PostgreSQL 17 + pgvector, `pgvector/pgvector:pg17` via `../../docker-compose.yml` |
 | Migrations | Flyway (`spring-boot-starter-flyway`); runs as the schema owner |
 | DB integration tests | Testcontainers 2.x (`testcontainers-postgresql`, Boot-managed version) — Docker required |
-| Planned messaging | Apache Kafka |
-| Planned LLM/embeddings | Provider not yet chosen |
+| Messaging | Apache Kafka; tenant-scoped PostgreSQL outbox relay |
+| Embeddings | Local CPU BAAI/bge-m3 via FlagEmbedding, dense vectors 1024D (MIT license) |
+| Embedding service | Python 3.11 sidecar in Compose, `http://localhost:8082` (model cache in Docker volume) |
+| Planned LLM | Groq (user preference; API key supplied at runtime, never committed) |
 
 ## Modules
 
@@ -37,6 +40,8 @@ asynchronously, and answer questions grounded in tenant-authorized content with 
 ### `rag-service`
 - Port **8081**, `spring.application.name=rag-service`, Spring MVC.
 - Multipart limits: 25 MB per file, 30 MB per request.
+- Original files use a private S3-compatible bucket; local endpoint is SeaweedFS at `http://localhost:8333`.
+  PostgreSQL stores document metadata and object keys; `chunks` stores text and embeddings.
 - **Database:** two identities by design (ADR-0001). The service connects as `vhg_app`
   (`spring.datasource.*`, no DDL, no BYPASSRLS); Flyway migrates as `vhg_owner`
   (`spring.flyway.user/password`). `config/DatabaseStartupCheck` logs the role, `row_security`
@@ -50,12 +55,22 @@ asynchronously, and answer questions grounded in tenant-authorized content with 
 - **JWT trust anchor:** `vhg.security.jwt.jwk-set-uri` (`VHG_JWT_JWK_SET_URI`) for
   deployed use; `vhg.security.jwt.secret` (`VHG_JWT_SECRET`) for the `dev` profile.
   Neither configured → startup fails on purpose.
-- Endpoints (business logic still placeholder):
+- Endpoints (document upload/delete implemented; chat remains a placeholder):
   | Method | Path | Handler | Auth |
   |---|---|---|---|
   | POST | `/api/v1/chat` | `ChatController#chat` (`ChatRequest`) | required |
-  | POST | `/api/v1/documents` | `IngestionController#ingest` (multipart `file`) | required |
-  | DELETE | `/api/v1/documents/{documentId}` | `IngestionController#deleteDocument` | required |
+  | POST | `/api/v1/documents` | `IngestionController#ingest` (multipart `file`; returns 202 and document metadata) | required |
+  | DELETE | `/api/v1/documents/{documentId}` | `IngestionController#deleteDocument` (deletes stored original, chunks, and marks metadata deleted) | required |
+- S3 configuration: `VHG_S3_ENDPOINT`, `VHG_S3_REGION`, `VHG_S3_BUCKET`, `VHG_S3_ACCESS_KEY`,
+  `VHG_S3_SECRET_KEY`; local dev defaults point at SeaweedFS on port 8333. Do not use local default
+  credentials outside development.
+
+### `ingestion-worker`
+- Separate Maven/Spring Boot deployable; consumes `DOCUMENT_STORED` events from Kafka.
+- Extracts text with Apache Tika, chunks with overlap, calls the local BGE-M3 service, and persists
+  chunks under tenant RLS before setting the document to `READY`.
+- Uses the `vhg_app` PostgreSQL identity and the same S3-compatible original-file store.
+- Run locally with `.\mvnw.cmd -pl ingestion-worker spring-boot:run`; Compose builds the worker image.
 
 ## Source layout
 
@@ -67,8 +82,12 @@ rag-service/src/main/java/com/vhgintelligence/rag/
 ├── dto/         ChatRequest, IngestionResponse
 └── tenant/      TenantId, TenantContext, TenantContextFilter, exceptions, advice
 
-rag-service/src/main/resources/db/migration/   Flyway migrations (V1 = documents + RLS)
-docker-compose.yml, docker/postgres/init/01-roles.sh   local DB + role bootstrap
+rag-service/src/main/resources/db/migration/   Flyway migrations V1-V6 (documents, chunks, outbox, BGE-M3 1024D vectors)
+rag-service/.../storage/                      S3-compatible original-document storage boundary
+rag-service/.../persistence/                  tenant-scoped JDBC transactions and repositories
+ingestion-worker/                              Kafka document processor and embedding client
+embedding-service/                             local FlagEmbedding BGE-M3 HTTP service
+docker-compose.yml, docker/postgres/init/01-roles.sh   local PostgreSQL, SeaweedFS, Kafka, embeddings + DB role bootstrap
 ```
 
 Planned per-service layers: `controller`, `service`, `repository`, `dto`, `config`.
@@ -79,7 +98,7 @@ Maven is not on the PATH on this machine; use the bundled wrapper (`mvnw.cmd`) o
 distribution under `~/.m2/wrapper/dists/apache-maven-3.9.6-bin/`.
 
 ```powershell
-docker compose up -d                        # PostgreSQL 17 + pgvector on :5432 (roles created once)
+docker compose up -d                        # PostgreSQL 17 + pgvector and SeaweedFS S3 on :8333
 .\mvnw.cmd clean verify                     # build + test everything (tests start their own container)
 .\mvnw.cmd -pl rag-service spring-boot:run  # run RAG service (8081), dev profile for HS256 + local DB
 .\mvnw.cmd -pl rag-gateway spring-boot:run  # run gateway (8080)
@@ -100,6 +119,8 @@ idempotent consumers, bounded retries, DLQ, observability of ingestion/retrieval
 - Constructor injection; Java records for DTOs; `@ConfigurationProperties` for config.
 - New tenant-owned table = `tenant_id UUID NOT NULL` as leading index column, RLS enabled **and**
   forced, one policy per command, plus a test running as the non-owner role (ADR-0001 checklist).
+- S3 keys are generated from authenticated tenant and document UUIDs; never use client filenames as keys.
+  Object storage access stays behind `DocumentObjectStore`; app authorization remains in the API.
 - Tenant GUC is always read as `nullif(current_setting('app.tenant_id', true), '')::uuid`; a bare
   `::uuid` cast breaks after `SET LOCAL` ends, when PostgreSQL resets a custom setting to `''`.
 - Migrations are additive `V<n>__<description>.sql` under `../../rag-service/src/main/resources/db/migration`;

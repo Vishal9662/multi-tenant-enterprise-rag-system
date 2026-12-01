@@ -1,0 +1,14 @@
+package com.vhgintelligence.rag.persistence;
+
+import java.util.UUID;
+
+public record DocumentRecord(
+        UUID id,
+        UUID tenantId,
+        String filename,
+        String contentType,
+        long sizeBytes,
+        DocumentStatus status,
+        String storageKey,
+        String failureReason) {
+}

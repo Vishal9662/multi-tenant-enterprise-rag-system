@@ -26,3 +26,6 @@ not just what it does. Decisions are never deleted; they are superseded by a lat
 | [0003](0003-tenant-context-propagation.md) | Tenant context propagation and failure semantics | Accepted |
 | [0004](0004-gateway-runtime.md) | Gateway runtime: Server WebFlux over Server Web MVC | Accepted |
 | [0005](0005-virtual-threads-rag-service.md) | Virtual threads for `rag-service` request processing | Accepted |
+| [0006](0006-document-object-storage.md) | Original document storage: S3 API with SeaweedFS for local development | Accepted |
+| [0007](0007-outbox-to-kafka-relay.md) | Tenant-safe transactional outbox relay | Accepted |
+| [0008](0008-local-bge-m3-embeddings.md) | Local BGE-M3 dense embeddings | Accepted |

@@ -1,7 +1,170 @@
 # VHG Intelligence — Session Log
 
+## 2026-11-29 - Outbox relay check after Kafka startup
+
+**Verified:** V1-V6 are present in Flyway history and `rag-service` reports health UP. Kafka protocol probes pass through localhost:9092 and kafka:29092; KRaft quorum reports leader 1 and high watermark 4292.
+
+**Finding:** The one queued outbox event reached 9 claims without publication; the ingestion topic remains absent. Its `available_at` was advanced twice for diagnostic retries with payload/document unchanged. Host TCP connections to 9092 succeed over IPv4 and IPv6. KRaft quorum is healthy despite intermittent heartbeat timeout log lines. The running service's publisher logs show broker disconnections; exact failure still needs diagnosis.
+
+**Next:** Inspect active `rag-service` producer logs/configuration and correct the app-to-Kafka path. Embedding provider remains deferred.
+
+---
+
+## 2026-11-29 - rag-service startup fixed: Boot 4 Kafka starter
+
+**Goal:** Diagnose why `rag-service` would not start.
+
+**Cause:** `rag-service/pom.xml` declared bare `org.springframework.kafka:spring-kafka`. Boot 4 splits
+autoconfiguration into `spring-boot-kafka`; without it no `KafkaTemplate` bean exists, and
+`OutboxPublisher` failed context startup with an unsatisfied constructor dependency.
+
+**Done**
+- Replaced the bare dependency with `org.springframework.boot:spring-boot-starter-kafka` and a
+  comment explaining the trap.
+- Confirmed `Started RagServiceApplication` on :8081 and `Database ready: ... rlsPolicies=14` with
+  the `dev` profile.
+
+**Verified:** dev run with `.\mvnw.cmd -pl rag-service spring-boot:run "-Dspring-boot.run.profiles=dev"`
+starts successfully. Tests remain paused (D16).
+
+**Not done / next**
+- Kafka producer still logs repeated `Bootstrap broker localhost:9092 disconnected` warnings; broker
+  is up but KRaft heartbeat timeouts appear in `docker logs vhg-kafka`. Investigate before trusting
+  the outbox relay end to end.
+
+**Notes for next session**
+- Same Boot 4 modularization trap as Flyway: `flyway-core` alone did nothing; use the starter.
+
+---
+
+## 2026-11-29 - Kafka broker startup and listener verification
+
+**Goal:** Bring up Kafka to continue validating the outbox path without deciding the embedding provider.
+
+**Done**
+- Fixed Kafka's persistent log volume path in Compose: `/var/lib/kafka/data` is owned by the image's non-root `appuser`; the previous `/tmp/kafka-logs` mount caused permission errors.
+- Pulled and started `apache/kafka:4.1.2`; broker remains up.
+- Kafka API version probes succeeded through both `localhost:9092` and the internal `kafka:29092` listener.
+- `docker compose config --quiet` succeeds.
+
+**Not yet verified:** V4-V6 migrations and the application outbox relay/consumer have not been exercised against Compose. Embedding provider decision remains deferred.
+
+**Next:** Inspect applied Flyway migrations and validate the outbox relay when service configuration permits.
+
+---
+
+## 2026-11-28 - Kafka ingestion worker with BGE-M3
+
+**Goal:** Complete asynchronous document processing with local, free BGE-M3 embeddings.
+
+**Done**
+- Added separate `ingestion-worker` Maven module, Compose deployment, Kafka consumer, Tika text extraction, overlapping chunking, and tenant-RLS chunk persistence.
+- Added BGE-M3 HTTP client with strict model/dimension/count checks; worker marks documents `READY` only after chunk vectors persist atomically.
+- Added local CPU FlagEmbedding BGE-M3 service, pinned model revision, V6 1024D migration guard, and ADR-0008.
+
+**Verified:** `mvnw.cmd -pl ingestion-worker -am -DskipTests package` succeeds; `docker compose config --quiet` succeeds; Python source parses. Tests remain paused under D16. V4-V6 and model runtime are not yet verified against Compose.
+
+**Next:** Apply migrations and run the full upload-to-`READY` flow on Compose, then record parser/model edge cases.
+
+---
+
+## 2026-11-28 - Local BGE-M3 embedding configuration
+
+**Goal:** Select a free embedding model and align local configuration and vector schema.
+
+**Done**
+- Confirmed BGE-M3 dense output is 1024D and MIT-licensed.
+- Added V6 migration to change the vector column to 1024D, with a fail-fast guard against old non-null vectors.
+- Added a local CPU FlagEmbedding service pinned to the BGE-M3 model revision, with persistent model cache, Compose wiring, and environment configuration.
+- Recorded the model decision in ADR-0008. Hosted HF inference is not configured; free-account usage has no included credits in current pricing.
+
+**Verified:** `docker compose config --quiet` succeeds; service compilation had succeeded for the preceding Kafka relay. The Python model image and V6 migration have not been run. Tests remain paused under D16.
+
+**Next:** Add the Kafka consumer/document processor, connect it to the local embedding endpoint, and apply V4-V6 against Compose.
+
+---
+
+## 2026-11-28 - Kafka outbox relay
+
+**Goal:** Publish committed document ingestion events reliably while preserving tenant RLS.
+
+**Done**
+- Added V5 claim, acknowledge, and retry functions plus owner-only RLS policies for the relay.
+- Added scheduled versioned Kafka publisher, local Apache Kafka Compose service, and retry backoff.
+- Recorded relay design in ADR-0007. Groq is intended for the later LLM path; embedding provider is unresolved.
+
+**Verified:** `mvnw.cmd -pl rag-service -DskipTests compile` succeeds. `docker compose config --quiet` succeeds. Tests remain paused under D16. V4/V5 have not been applied to the live DB.
+
+**Next:** Implement the Kafka consumer and document processor after selecting a free non-Ollama embedding provider and parser support.
+
+---
+
+## 2026-11-28 - Transactional document outbox
+
+**Goal:** Persist a reliable ingestion handoff with each successful upload.
+
+**Done**
+- Added V4 tenant-RLS protected `outbox_events` table and repository insert for `DOCUMENT_STORED`.
+- `STORED` status and outbox event now commit in the same tenant transaction.
+- User verified upload/delete through Postman; recorded the runtime verification.
+
+**Verified:** `mvnw.cmd -pl rag-service -DskipTests compile` succeeds. Tests remain paused under D16.
+
+**Next:** Implement event publishing/claiming and the ingestion worker. V4 has not yet been applied to the live DB.
+
+---
+
 > Append-only history. **Newest entry at the top.** One entry per work session.
 > Use the template at the bottom. Keep it short: what changed, what broke, what's next.
+
+---
+
+## 2026-11-22 - SeaweedFS-backed document upload and lifecycle
+
+**Goal:** Preserve original files in S3-compatible storage and persist tenant-scoped document metadata.
+
+**Done**
+- Added local SeaweedFS `mini` service (pinned 4.53), S3 client config via AWS SDK for Java 2.x,
+  and `DocumentObjectStore` interface.
+- Added Flyway V3 lifecycle/storage metadata, tenant-scoped repository/service flows, upload and
+  delete endpoint behavior, and ADR-0006.
+- Updated README, architecture-gap notes, and project memory.
+
+**Decisions:** D17 / ADR-0006 - originals in S3-compatible object storage, local SeaweedFS.
+
+**Verified:** `docker compose config` succeeds; SeaweedFS 4.53 is running and the S3 endpoint responds
+(unauthenticated HEAD returns 403). `mvnw.cmd -pl rag-service -DskipTests compile` succeeds with
+Java 21. Tests not run under D16.
+
+**Not done / next**
+- Run the service against Compose and verify Flyway V3 plus upload/delete end to end.
+- Add the outbox and worker; STORED documents are not processed yet.
+- Batch deferred upload, delete, tenant-isolation, and storage failure tests when tests resume.
+
+**Notes for next session**
+- SeaweedFS local mode is single-node development setup, not the production durability topology.
+
+---
+
+## 2026-11-22 - Tenant-scoped JDBC transaction entry point
+
+**Goal:** Ensure database work can establish the authenticated tenant on its transaction-bound connection.
+
+**Done**
+- Added `persistence/TenantJdbcExecutor`: explicit `TenantId`, dedicated transaction, parameterized
+  `set_config('app.tenant_id', ?, true)`, then JDBC callback; logs success and failure with tenant ID.
+- Updated `STATE.md`; integration coverage remains deferred under the paused-tests instruction.
+
+**Decisions:** none.
+
+**Verified:** `mvnw.cmd -pl rag-service -DskipTests compile` - BUILD SUCCESS. Tests not run per instruction.
+
+**Not done / next**
+- Add document repository/service operations through `TenantJdbcExecutor`.
+- Add deferred integration coverage when tests resume.
+
+**Notes for next session**
+- No existing repository or service uses the helper yet.
 
 ---
 
@@ -241,3 +404,4 @@ Jackson 3 (`tools.jackson.*`) and the renamed starter `spring-boot-starter-secur
 **Notes for next session**
 - <traps, WIP branches, uncommitted files, open questions>
 -->
+

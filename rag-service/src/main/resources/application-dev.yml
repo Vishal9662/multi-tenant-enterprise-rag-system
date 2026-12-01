@@ -2,9 +2,19 @@
 # docker-compose.yml (docker/postgres/init/01-roles.sh). Never enable the dev profile in a
 # deployed environment.
 vhg:
+  storage:
+    s3:
+      endpoint: ${VHG_S3_ENDPOINT:http://localhost:8333}
+      region: ${VHG_S3_REGION:us-east-1}
+      bucket: ${VHG_S3_BUCKET:vhg-documents}
+      access-key: ${VHG_S3_ACCESS_KEY:vhg-local-s3-access}
+      secret-key: ${VHG_S3_SECRET_KEY:vhg-local-s3-secret-change-me}
   security:
     jwt:
       secret: ${VHG_JWT_SECRET:vhg-local-dev-secret-please-change-32bytes}
+  ingestion:
+    outbox:
+      enabled: ${VHG_OUTBOX_PUBLISHER_ENABLED:true}
 
 spring:
   datasource:
@@ -16,6 +26,8 @@ spring:
     # DDL runs as the owner; the app role cannot create or alter objects.
     user: ${VHG_DB_OWNER:vhg_owner}
     password: ${VHG_DB_OWNER_PASSWORD:vhg-local-owner-password}
+  kafka:
+    bootstrap-servers: ${VHG_KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
 
 logging:
   level:

@@ -32,8 +32,10 @@ flowchart TB
     Client[Client Applications] --> Gateway[API Gateway]
     Gateway --> Ingestion[Ingestion Service]
     Gateway --> RAG[RAG Query Service]
+    Ingestion --> Objects[(S3-compatible Object Storage)]
     Ingestion --> Kafka[(Apache Kafka)]
     Kafka --> Workers[Document Processing Workers]
+    Workers --> Objects
     Workers --> DB[(PostgreSQL + pgvector)]
     RAG --> DB
     RAG --> Embed[Embedding Model]
@@ -50,7 +52,9 @@ flowchart TB
 | Apache Kafka | Asynchronous event streaming and workload decoupling |
 | PostgreSQL | Relational persistence and document metadata |
 | pgvector | Vector storage and similarity search |
-| Embedding model | Convert document chunks and queries into vectors |
+| SeaweedFS (local) | S3-compatible storage for original document files |
+| AWS SDK for Java 2.x | S3 client boundary, configurable for SeaweedFS or hosted S3 |
+| Embedding model | Local CPU `BAAI/bge-m3` via FlagEmbedding; dense vectors are 1024D |
 | LLM provider | Generate answers from retrieved context |
 | Docker | Containerized development and deployment |
 | Observability tooling | Logs, metrics, traces, and operational visibility |
@@ -99,13 +103,16 @@ sequenceDiagram
     actor Client
     participant Gateway as API Gateway
     participant Ingestion as Ingestion Service
+    participant Store as S3-compatible Object Storage
     participant DB as PostgreSQL
     participant Kafka
     participant Worker as Processing Worker
 
     Client->>Gateway: Submit document
     Gateway->>Ingestion: Forward authorized request
-    Ingestion->>DB: Store document metadata
+    Ingestion->>DB: Create tenant-scoped UPLOADING metadata
+    Ingestion->>Store: Store original using generated tenant/document key
+    Ingestion->>DB: Mark document STORED
     Ingestion->>Kafka: Publish ingestion event
     Ingestion-->>Client: Accepted + processing ID
     Kafka->>Worker: Deliver event
@@ -115,7 +122,12 @@ sequenceDiagram
     Worker->>DB: Update processing status
 ```
 
-The database-to-Kafka consistency boundary needs explicit handling, for example with a transactional outbox. Processing should be idempotent because events can be redelivered.
+The upload endpoint stores the original file and metadata, then reports `STORED`. The status change
+and `DOCUMENT_STORED` outbox event commit together. A scheduled relay publishes versioned events to
+Kafka with at-least-once delivery. The separate ingestion worker consumes those events, extracts
+text, chunks it, obtains 1024D BGE-M3 embeddings from the local CPU service, and writes chunks under
+tenant RLS before marking documents `READY`. Processing is idempotent because events can be
+redelivered.
 
 ### RAG Query — Synchronous
 

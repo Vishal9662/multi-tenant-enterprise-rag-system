@@ -23,16 +23,41 @@ spring:
     user: ${VHG_DB_OWNER:}
     password: ${VHG_DB_OWNER_PASSWORD:}
     locations: classpath:db/migration
+  kafka:
+    bootstrap-servers: ${VHG_KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      acks: all
+      properties:
+        "[enable.idempotence]": true
 server:
   port: 8081
 
 vhg:
+  storage:
+    s3:
+      endpoint: ${VHG_S3_ENDPOINT:}
+      region: ${VHG_S3_REGION:us-east-1}
+      bucket: ${VHG_S3_BUCKET:vhg-documents}
+      access-key: ${VHG_S3_ACCESS_KEY:}
+      secret-key: ${VHG_S3_SECRET_KEY:}
   security:
     jwt:
       # Deployed environments verify tokens against the issuer's JWKS endpoint.
       jwk-set-uri: ${VHG_JWT_JWK_SET_URI:}
       # Development-only HS256 secret. Empty by default so a missing trust anchor fails fast.
       secret: ${VHG_JWT_SECRET:}
+  ingestion:
+    outbox:
+      enabled: ${VHG_OUTBOX_PUBLISHER_ENABLED:false}
+      topic: ${VHG_INGESTION_TOPIC:document-ingestion-v1}
+      poll-delay: ${VHG_OUTBOX_POLL_DELAY:1000}
+  embedding:
+    provider: ${VHG_EMBEDDING_PROVIDER:bge-m3}
+    model: ${VHG_EMBEDDING_MODEL:BAAI/bge-m3}
+    dimensions: 1024
+    endpoint: ${VHG_EMBEDDING_ENDPOINT:http://localhost:8082}
 
 management:
   endpoints:

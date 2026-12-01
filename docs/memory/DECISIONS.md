@@ -197,3 +197,63 @@
   every `tenant_id` table will only run when tests are next run. Tests are batched afterwards.
 - **Rejected:** Writing tests anyway (ignores the instruction), dropping the convention entirely
   (the next session would write tests again and the user would have to repeat the rule).
+
+## D17 — Original files use an S3-compatible object store
+
+- **Context:** Original uploads must remain available for reprocessing, without storing large
+  binaries in PostgreSQL or binding ingestion logic to one object-store vendor.
+- **Decision:** Use the AWS SDK for Java 2.x S3 client behind `DocumentObjectStore`; run SeaweedFS
+  `weed mini` in local Docker Compose. Keep metadata/lifecycle in RLS-protected `documents` and
+  embeddings in `chunks`. Full rationale is in [ADR-0006](../adr/0006-document-object-storage.md).
+- **Rationale:** SeaweedFS provides an actively released, S3-compatible service with a one-command
+  local mode and a path to a distributed deployment. The adapter keeps the application boundary
+  portable.
+- **Consequences:** S3 and PostgreSQL writes need explicit lifecycle states and compensation; local
+  single-node mode is not the production durability design.
+- **Rejected:** MinIO Community as the default (upstream image is no longer maintained), Garage
+  (the features it currently lacks are useful for enterprise document retention and protection),
+  storing document binaries in PostgreSQL (unnecessary coupling and backup growth).
+
+## D18 - Transactional outbox relay uses restricted database functions
+
+- **Context:** The outbox must be polled across tenants while application table access remains
+  fail-closed under RLS.
+- **Decision:** Record `DOCUMENT_STORED` in the same tenant transaction as the `STORED` transition;
+  claim, acknowledge, and retry through narrow `SECURITY DEFINER` functions and publish versioned
+  Kafka messages.
+- **Rationale:** Global reads as `vhg_app` are blocked by RLS; connecting the relay as schema owner
+  grants too much. The function boundary exposes only event metadata.
+- **Consequences:** Delivery is at least once, so consumers must be idempotent. Full rationale is in
+  [ADR-0007](../adr/0007-outbox-to-kafka-relay.md).
+- **Rejected:** Publish from the upload request (dual-write loss window); owner credentials for the
+  relay (overprivileged).
+
+## D19 - Local BGE-M3 embeddings
+
+- **Context:** The user wants a free Hugging Face embedding model, no Ollama, and the current
+  pgvector column is `vector(1536)`.
+- **Decision:** Use MIT-licensed `BAAI/bge-m3` through local CPU FlagEmbedding; migrate the column
+  to 1024 dimensions. Hosted Hugging Face inference is not configured.
+- **Rationale:** BGE-M3 dense vectors are 1024D and its weights can run locally without a paid
+  inference service. Local execution also avoids sending uploaded document text to a hosted model.
+- **Consequences:** The 2.27 GB model consumes local CPU/RAM; schema migration must guard old vectors
+  and all existing rows would need re-embedding before a dimension switch.
+- **Rejected:** Hosted inference (no reliable free allowance for free accounts), Gemini free tier
+  (provider use of content may improve Google products), Ollama (user preference).
+- **Details:** [ADR-0008](../adr/0008-local-bge-m3-embeddings.md).
+
+## D20 - Use Boot 4 integration starters, not bare third-party dependencies
+
+- **Context:** `rag-service` failed to start: `OutboxPublisher` required a `KafkaTemplate`, but only
+  `org.springframework.kafka:spring-kafka` was declared. It compiles but provides no Boot
+  auto-configuration, so no `KafkaTemplate` bean is created. The same trap already bit Flyway.
+- **Decision:** Declare `org.springframework.boot:spring-boot-starter-kafka` for Kafka and keep
+  `spring-boot-starter-flyway` + `flyway-database-postgresql` for migrations. Do not replace a Boot
+  starter with its bare upstream library just because the code compiles.
+- **Rationale:** Since Boot 4, auto-configuration ships in separate `spring-boot-*` modules; the
+  starter is the only declaration that guarantees the beans applications inject.
+- **Consequences:** Startup now reaches `Started RagServiceApplication`; Kafka connectivity warnings
+  are a separate runtime concern. Any new integration must be checked for the same split before
+  relying on auto-configured beans.
+- **Rejected:** Adding a hand-written `KafkaTemplate`/`ProducerFactory` bean (works around the
+  missing autoconfiguration but duplicates Boot's setup and silently drifts from `spring.kafka.*`).
