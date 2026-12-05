@@ -1,14 +1,86 @@
 spring:
   application:
     name: rag-service
+  # Serve each request on a virtual thread (Java 21). The RAG path is I/O-bound — DB queries,
+  # embedding calls, LLM calls — so cheap blocking code scales without a reactive rewrite.
+  # TenantContext and the tenantId MDC stay correct: each request still gets its own thread.
+  # See ADR-0005.
+  threads:
+    virtual:
+      enabled: true
   servlet:
     multipart:
       max-file-size: 25MB
       max-request-size: 30MB
+  # Persistence (Phase 2, ADR-0001). The application connects as a non-owner role with no DDL
+  # rights; Flyway migrates as the schema owner. Empty defaults so a missing configuration fails
+  # loudly instead of silently using someone else's credentials.
+  datasource:
+    url: ${VHG_DB_URL:}
+    username: ${VHG_DB_APP_USER:}
+    password: ${VHG_DB_APP_PASSWORD:}
+  flyway:
+    user: ${VHG_DB_OWNER:}
+    password: ${VHG_DB_OWNER_PASSWORD:}
+    locations: classpath:db/migration
+  kafka:
+    bootstrap-servers: ${VHG_KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      acks: all
+      properties:
+        "[enable.idempotence]": true
 server:
   port: 8081
+
+vhg:
+  storage:
+    s3:
+      endpoint: ${VHG_S3_ENDPOINT:}
+      region: ${VHG_S3_REGION:us-east-1}
+      bucket: ${VHG_S3_BUCKET:vhg-documents}
+      access-key: ${VHG_S3_ACCESS_KEY:}
+      secret-key: ${VHG_S3_SECRET_KEY:}
+  security:
+    jwt:
+      # Deployed environments verify tokens against the issuer's JWKS endpoint.
+      jwk-set-uri: ${VHG_JWT_JWK_SET_URI:}
+      # Development-only HS256 secret. Empty by default so a missing trust anchor fails fast.
+      secret: ${VHG_JWT_SECRET:}
+  ingestion:
+    outbox:
+      enabled: ${VHG_OUTBOX_PUBLISHER_ENABLED:false}
+      topic: ${VHG_INGESTION_TOPIC:document-ingestion-v1}
+      poll-delay: ${VHG_OUTBOX_POLL_DELAY:1000}
+  embedding:
+    provider: ${VHG_EMBEDDING_PROVIDER:voyage}
+    base-url: ${VHG_EMBEDDING_BASE_URL:https://api.voyageai.com}
+    # Supplied by the environment/.env only; never commit a real key.
+    api-key: ${VHG_EMBEDDING_API_KEY:}
+    model: ${VHG_EMBEDDING_MODEL:voyage-4}
+    dimensions: ${VHG_EMBEDDING_DIMENSIONS:1024}
+    # Retrieval queries use input_type=query; ingestion uses document.
+    input-type: ${VHG_EMBEDDING_QUERY_INPUT_TYPE:query}
+  chat:
+    groq:
+      base-url: ${VHG_GROQ_BASE_URL:https://api.groq.com/openai/v1}
+      api-key: ${VHG_GROQ_API_KEY:}
+      model: ${VHG_GROQ_MODEL:openai/gpt-oss-120b}
+      max-completion-tokens: ${VHG_GROQ_MAX_COMPLETION_TOKENS:1024}
+    retrieval:
+      top-k: ${VHG_CHAT_RETRIEVAL_TOP_K:5}
+
 management:
   endpoints:
     web:
       exposure:
         include: health,info
+
+logging:
+  level:
+    com.vhgintelligence: INFO
+  pattern:
+    # tenantId comes from MDC, set by TenantContextFilter. Requests that fail before tenant
+    # resolution log "--", which makes those lines easy to spot.
+    console: "%d{HH:mm:ss.SSS} %-5level [%X{tenantId:--}] %logger{36} - %msg%n"
