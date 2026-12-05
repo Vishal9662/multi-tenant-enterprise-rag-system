@@ -54,10 +54,22 @@ vhg:
       topic: ${VHG_INGESTION_TOPIC:document-ingestion-v1}
       poll-delay: ${VHG_OUTBOX_POLL_DELAY:1000}
   embedding:
-    provider: ${VHG_EMBEDDING_PROVIDER:bge-m3}
-    model: ${VHG_EMBEDDING_MODEL:BAAI/bge-m3}
-    dimensions: 1024
-    endpoint: ${VHG_EMBEDDING_ENDPOINT:http://localhost:8082}
+    provider: ${VHG_EMBEDDING_PROVIDER:voyage}
+    base-url: ${VHG_EMBEDDING_BASE_URL:https://api.voyageai.com}
+    # Supplied by the environment/.env only; never commit a real key.
+    api-key: ${VHG_EMBEDDING_API_KEY:}
+    model: ${VHG_EMBEDDING_MODEL:voyage-4}
+    dimensions: ${VHG_EMBEDDING_DIMENSIONS:1024}
+    # Retrieval queries use input_type=query; ingestion uses document.
+    input-type: ${VHG_EMBEDDING_QUERY_INPUT_TYPE:query}
+  chat:
+    groq:
+      base-url: ${VHG_GROQ_BASE_URL:https://api.groq.com/openai/v1}
+      api-key: ${VHG_GROQ_API_KEY:}
+      model: ${VHG_GROQ_MODEL:openai/gpt-oss-120b}
+      max-completion-tokens: ${VHG_GROQ_MAX_COMPLETION_TOKENS:1024}
+    retrieval:
+      top-k: ${VHG_CHAT_RETRIEVAL_TOP_K:5}
 
 management:
   endpoints:

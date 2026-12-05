@@ -73,11 +73,13 @@ services:
     restart: unless-stopped
 
   embedding-model:
+    # Optional offline fallback. Not started by default: `docker compose --profile local-embedding up`.
+    profiles: ["local-embedding"]
     build:
       context: ./embedding-service
     container_name: vhg-embedding-model
     environment:
-      EMBEDDING_MODEL_ID: ${VHG_EMBEDDING_MODEL:-BAAI/bge-m3}
+      EMBEDDING_MODEL_ID: ${VHG_LOCAL_EMBEDDING_MODEL:-BAAI/bge-m3}
       EMBEDDING_MODEL_REVISION: ${VHG_EMBEDDING_MODEL_REVISION:-5617a9f61b028005a4858fdac845db406aefb181}
     ports:
       - "127.0.0.1:${VHG_EMBEDDING_PORT:-8082}:8000"
@@ -106,8 +108,11 @@ services:
       VHG_S3_BUCKET: ${VHG_S3_BUCKET:-vhg-documents}
       VHG_S3_ACCESS_KEY: ${VHG_S3_ACCESS_KEY:-vhg-local-s3-access}
       VHG_S3_SECRET_KEY: ${VHG_S3_SECRET_KEY:-vhg-local-s3-secret-change-me}
-      VHG_EMBEDDING_ENDPOINT: http://embedding-model:8000
-      VHG_EMBEDDING_MODEL: ${VHG_EMBEDDING_MODEL:-BAAI/bge-m3}
+      VHG_EMBEDDING_BASE_URL: ${VHG_EMBEDDING_BASE_URL:-https://api.voyageai.com}
+      VHG_EMBEDDING_API_KEY: ${VHG_EMBEDDING_API_KEY:?set VHG_EMBEDDING_API_KEY in .env}
+      VHG_EMBEDDING_MODEL: ${VHG_EMBEDDING_MODEL:-voyage-4}
+      VHG_EMBEDDING_DIMENSIONS: ${VHG_EMBEDDING_DIMENSIONS:-1024}
+      VHG_EMBEDDING_INPUT_TYPE: ${VHG_EMBEDDING_INPUT_TYPE:-document}
       VHG_INGESTION_TOPIC: ${VHG_INGESTION_TOPIC:-document-ingestion-v1}
     depends_on:
       postgres:
@@ -116,8 +121,6 @@ services:
         condition: service_started
       kafka:
         condition: service_started
-      embedding-model:
-        condition: service_healthy
     restart: unless-stopped
 
 volumes:

@@ -1,4 +1,4 @@
-package com.vhgintelligence.rag.worker;
+package com.vhgintelligence.rag.worker.persistence;
 
 import java.sql.PreparedStatement;
 import java.sql.SQLException;

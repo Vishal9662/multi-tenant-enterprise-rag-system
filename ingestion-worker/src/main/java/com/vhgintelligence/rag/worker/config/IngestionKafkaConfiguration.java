@@ -1,4 +1,4 @@
-package com.vhgintelligence.rag.worker;
+package com.vhgintelligence.rag.worker.config;
 
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.slf4j.Logger;

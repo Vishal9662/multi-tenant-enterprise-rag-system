@@ -1,5 +1,6 @@
 package com.vhgintelligence.rag.service;
 
+import com.vhgintelligence.rag.dto.DocumentDetailsResponse;
 import com.vhgintelligence.rag.dto.IngestionResponse;
 import com.vhgintelligence.rag.persistence.DocumentRecord;
 import com.vhgintelligence.rag.persistence.DocumentRepository;
@@ -116,6 +117,25 @@ public class DocumentService {
         return new IngestionResponse(documentId, filename, file.getSize(), DocumentStatus.STORED.name());
     }
 
+    public java.util.List<DocumentDetailsResponse> list(TenantId tenantId) {
+        java.util.List<DocumentDetailsResponse> documents = tenantJdbcExecutor.execute(tenantId,
+                jdbc -> documentRepository.findAll(jdbc, tenantId.value()).stream()
+                        .map(this::details)
+                        .toList());
+        log.info("Document list returned: tenantId={} count={}", tenantId, documents.size());
+        return documents;
+    }
+
+    public DocumentDetailsResponse get(TenantId tenantId, UUID documentId) {
+        DocumentRecord document = tenantJdbcExecutor.execute(tenantId,
+                jdbc -> documentRepository.findById(jdbc, tenantId.value(), documentId)
+                        .orElseThrow(() -> new ResponseStatusException(
+                                HttpStatus.NOT_FOUND, "Document not found")));
+        log.info("Document details returned: tenantId={} documentId={} status={}",
+                tenantId, documentId, document.status());
+        return details(document);
+    }
+
     public IngestionResponse delete(TenantId tenantId, UUID documentId) {
         DocumentRecord document = tenantJdbcExecutor.execute(tenantId,
                 jdbc -> documentRepository.findById(jdbc, tenantId.value(), documentId)
@@ -178,5 +198,10 @@ public class DocumentService {
     private IngestionResponse response(DocumentRecord document) {
         return new IngestionResponse(document.id(), document.filename(), document.sizeBytes(),
                 document.status().name());
+    }
+
+    private DocumentDetailsResponse details(DocumentRecord document) {
+        return new DocumentDetailsResponse(document.id(), document.filename(), document.contentType(),
+                document.sizeBytes(), document.status().name(), document.failureReason());
     }
 }

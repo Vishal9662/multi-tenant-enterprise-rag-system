@@ -25,11 +25,15 @@ vhg:
       access-key: ${VHG_S3_ACCESS_KEY:vhg-local-s3-access}
       secret-key: ${VHG_S3_SECRET_KEY:vhg-local-s3-secret-change-me}
   embedding:
-    endpoint: ${VHG_EMBEDDING_ENDPOINT:http://localhost:8082}
-    model: ${VHG_EMBEDDING_MODEL:BAAI/bge-m3}
-    dimensions: 1024
-    topic: ${VHG_INGESTION_TOPIC:document-ingestion-v1}
+    provider: ${VHG_EMBEDDING_PROVIDER:voyage}
+    base-url: ${VHG_EMBEDDING_BASE_URL:https://api.voyageai.com}
+    # Supplied by the environment/.env only; never commit a real key.
+    api-key: ${VHG_EMBEDDING_API_KEY:}
+    model: ${VHG_EMBEDDING_MODEL:voyage-4}
+    dimensions: ${VHG_EMBEDDING_DIMENSIONS:1024}
+    input-type: ${VHG_EMBEDDING_INPUT_TYPE:document}
   ingestion:
+    topic: ${VHG_INGESTION_TOPIC:document-ingestion-v1}
     chunk-size-characters: ${VHG_INGESTION_CHUNK_SIZE:2500}
     chunk-overlap-characters: ${VHG_INGESTION_CHUNK_OVERLAP:250}
 

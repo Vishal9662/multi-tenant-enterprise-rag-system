@@ -3,6 +3,7 @@ package com.vhgintelligence.rag.worker;
 import com.vhgintelligence.rag.config.S3StorageConfiguration;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.boot.context.properties.ConfigurationPropertiesScan;
 import org.springframework.context.annotation.Import;
 
 @SpringBootApplication(scanBasePackages = {
@@ -10,6 +11,7 @@ import org.springframework.context.annotation.Import;
         "com.vhgintelligence.rag.persistence",
         "com.vhgintelligence.rag.storage"
 })
+@ConfigurationPropertiesScan("com.vhgintelligence.rag.worker")
 @Import(S3StorageConfiguration.class)
 public class IngestionWorkerApplication {
 

@@ -1,8 +1,9 @@
-package com.vhgintelligence.rag.worker;
+package com.vhgintelligence.rag.worker.listener;
 
+import com.vhgintelligence.rag.worker.dto.DocumentStoredEvent;
+import com.vhgintelligence.rag.worker.service.DocumentIngestionProcessor;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.json.JsonMapper;
-import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.kafka.annotation.KafkaListener;
@@ -20,7 +21,7 @@ public class DocumentIngestionListener {
         this.processor = processor;
     }
 
-    @KafkaListener(topics = "${vhg.embedding.topic}")
+    @KafkaListener(topics = "${vhg.ingestion.topic}")
     public void onMessage(String payload) {
         try {
             DocumentStoredEvent event = jsonMapper.readValue(payload, DocumentStoredEvent.class);
@@ -34,9 +35,5 @@ public class DocumentIngestionListener {
             log.error("Invalid document ingestion event; record cannot be processed", ex);
             throw ex;
         }
-    }
-
-    public record DocumentStoredEvent(int version, UUID eventId, UUID tenantId,
-                                      UUID documentId, String eventType) {
     }
 }

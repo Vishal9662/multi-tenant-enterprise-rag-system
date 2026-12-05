@@ -38,6 +38,15 @@ public class DocumentRepository {
                 """, DOCUMENT_ROW_MAPPER, tenantId, documentId).stream().findFirst();
     }
 
+    public java.util.List<DocumentRecord> findAll(JdbcOperations jdbc, UUID tenantId) {
+        return jdbc.query("""
+                select id, tenant_id, filename, content_type, size_bytes, status, storage_key, failure_reason
+                  from documents
+                 where tenant_id = ?
+                 order by created_at desc
+                """, DOCUMENT_ROW_MAPPER, tenantId);
+    }
+
     public boolean updateStatus(JdbcOperations jdbc, UUID tenantId, UUID documentId,
                                 DocumentStatus status, String failureReason) {
         return jdbc.update("""

@@ -11,6 +11,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -35,6 +36,20 @@ public class IngestionController {
         TenantId tenantId = TenantContext.require();
         log.info("Document upload received: tenantId={} sizeBytes={}", tenantId, file.getSize());
         return ResponseEntity.status(HttpStatus.ACCEPTED).body(documentService.upload(tenantId, file));
+    }
+
+    @GetMapping("/documents")
+    public java.util.List<com.vhgintelligence.rag.dto.DocumentDetailsResponse> listDocuments() {
+        TenantId tenantId = TenantContext.require();
+        log.info("Document list requested: tenantId={}", tenantId);
+        return documentService.list(tenantId);
+    }
+
+    @GetMapping("/documents/{documentId}")
+    public com.vhgintelligence.rag.dto.DocumentDetailsResponse getDocument(@PathVariable UUID documentId) {
+        TenantId tenantId = TenantContext.require();
+        log.info("Document details requested: tenantId={} documentId={}", tenantId, documentId);
+        return documentService.get(tenantId, documentId);
     }
 
     @DeleteMapping("/documents/{documentId}")

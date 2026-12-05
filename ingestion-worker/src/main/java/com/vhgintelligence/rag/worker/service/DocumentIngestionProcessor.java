@@ -1,4 +1,4 @@
-package com.vhgintelligence.rag.worker;
+package com.vhgintelligence.rag.worker.service;
 
 import com.vhgintelligence.rag.persistence.DocumentRecord;
 import com.vhgintelligence.rag.persistence.DocumentRepository;
@@ -6,8 +6,10 @@ import com.vhgintelligence.rag.persistence.DocumentStatus;
 import com.vhgintelligence.rag.persistence.TenantJdbcExecutor;
 import com.vhgintelligence.rag.storage.DocumentObjectStore;
 import com.vhgintelligence.rag.tenant.TenantId;
-import com.vhgintelligence.rag.worker.ChunkRepository.DocumentChunk;
-import com.vhgintelligence.rag.worker.DocumentIngestionListener.DocumentStoredEvent;
+import com.vhgintelligence.rag.worker.dto.DocumentStoredEvent;
+import com.vhgintelligence.rag.worker.embedding.EmbeddingClient;
+import com.vhgintelligence.rag.worker.persistence.ChunkRepository;
+import com.vhgintelligence.rag.worker.persistence.ChunkRepository.DocumentChunk;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
@@ -30,7 +32,7 @@ public class DocumentIngestionProcessor {
     private final ChunkRepository chunkRepository;
     private final DocumentObjectStore objectStore;
     private final DocumentChunker chunker;
-    private final BgeM3EmbeddingClient embeddingClient;
+    private final EmbeddingClient embeddingClient;
     private final String topic;
 
     public DocumentIngestionProcessor(TenantJdbcExecutor tenantJdbcExecutor,
@@ -38,8 +40,8 @@ public class DocumentIngestionProcessor {
                                       ChunkRepository chunkRepository,
                                       DocumentObjectStore objectStore,
                                       DocumentChunker chunker,
-                                      BgeM3EmbeddingClient embeddingClient,
-                                      @Value("${vhg.embedding.topic}") String topic) {
+                                      EmbeddingClient embeddingClient,
+                                      @Value("${vhg.ingestion.topic}") String topic) {
         this.tenantJdbcExecutor = tenantJdbcExecutor;
         this.documentRepository = documentRepository;
         this.chunkRepository = chunkRepository;

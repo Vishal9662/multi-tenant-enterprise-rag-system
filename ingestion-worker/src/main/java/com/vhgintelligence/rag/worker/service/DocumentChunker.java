@@ -1,4 +1,4 @@
-package com.vhgintelligence.rag.worker;
+package com.vhgintelligence.rag.worker.service;
 
 import java.util.ArrayList;
 import java.util.List;

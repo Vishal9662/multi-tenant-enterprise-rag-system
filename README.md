@@ -54,7 +54,7 @@ flowchart TB
 | pgvector | Vector storage and similarity search |
 | SeaweedFS (local) | S3-compatible storage for original document files |
 | AWS SDK for Java 2.x | S3 client boundary, configurable for SeaweedFS or hosted S3 |
-| Embedding model | Local CPU `BAAI/bge-m3` via FlagEmbedding; dense vectors are 1024D |
+| Embedding model | Hosted Voyage AI `voyage-4` (1024D); local BGE-M3 remains an opt-in Compose profile |
 | LLM provider | Generate answers from retrieved context |
 | Docker | Containerized development and deployment |
 | Observability tooling | Logs, metrics, traces, and operational visibility |
@@ -125,7 +125,7 @@ sequenceDiagram
 The upload endpoint stores the original file and metadata, then reports `STORED`. The status change
 and `DOCUMENT_STORED` outbox event commit together. A scheduled relay publishes versioned events to
 Kafka with at-least-once delivery. The separate ingestion worker consumes those events, extracts
-text, chunks it, obtains 1024D BGE-M3 embeddings from the local CPU service, and writes chunks under
+text, chunks it, obtains 1024D Voyage `voyage-4` embeddings (key from `VHG_EMBEDDING_API_KEY`), and writes chunks under
 tenant RLS before marking documents `READY`. Processing is idempotent because events can be
 redelivered.
 

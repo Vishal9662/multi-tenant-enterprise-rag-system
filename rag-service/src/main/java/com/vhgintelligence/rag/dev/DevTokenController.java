@@ -29,7 +29,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/dev")
 public class DevTokenController {
 
-    private static final Duration TOKEN_TTL = Duration.ofMinutes(15);
+    private static final Duration TOKEN_TTL = Duration.ofMinutes(720);
     private static final String ISSUER = "vhg-intelligence-dev";
 
     private static final Logger log = LoggerFactory.getLogger(DevTokenController.class);

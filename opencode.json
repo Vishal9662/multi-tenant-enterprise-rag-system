@@ -4,5 +4,6 @@
     ".opencode/memory/PROJECT.md",
     ".opencode/memory/STATE.md",
     ".opencode/memory/DECISIONS.md"
-  ]
+  ],
+  "snapshot": false
 }
