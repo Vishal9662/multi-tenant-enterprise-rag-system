@@ -79,9 +79,7 @@ public class DocumentIngestionProcessor {
                         tenantId, document.id(), event.eventId());
             }
         } catch (Exception ex) {
-            markFailed(tenantId, event.documentId());
-            log.error("Document ingestion failed: tenantId={} documentId={} eventId={}",
-                    tenantId, event.documentId(), event.eventId(), ex);
+            cleanupFailed(tenantId, event, ex);
             throw new IllegalStateException("Document ingestion attempt failed", ex);
         }
     }
@@ -144,14 +142,65 @@ public class DocumentIngestionProcessor {
         return true;
     }
 
-    private void markFailed(TenantId tenantId, java.util.UUID documentId) {
+    private void cleanupFailed(TenantId tenantId, DocumentStoredEvent event, Exception originalFailure) {
+        log.error("Document ingestion failed; cleaning up: tenantId={} documentId={} eventId={}",
+                tenantId, event.documentId(), event.eventId(), originalFailure);
+        try {
+            DocumentRecord document = tenantJdbcExecutor.execute(tenantId, jdbc ->
+                    documentRepository.findById(jdbc, tenantId.value(), event.documentId()).orElse(null));
+            if (document == null) {
+                log.warn("Skipping failed-document cleanup because document is missing: tenantId={} documentId={} eventId={}",
+                        tenantId, event.documentId(), event.eventId());
+                return;
+            }
+            if (document.status() == DocumentStatus.READY
+                    || document.status() == DocumentStatus.DELETE_PENDING
+                    || document.status() == DocumentStatus.DELETED) {
+                log.info("Skipping failed-document cleanup due to lifecycle state: tenantId={} documentId={} status={}",
+                        tenantId, document.id(), document.status());
+                return;
+            }
+
+            if (document.storageKey() != null && !document.storageKey().isBlank()) {
+                try {
+                    objectStore.delete(document.storageKey());
+                } catch (RuntimeException objectDeleteFailure) {
+                    originalFailure.addSuppressed(objectDeleteFailure);
+                    log.error("Failed-document object cleanup failed; leaving row for retry/inspection: tenantId={} documentId={} eventId={}",
+                            tenantId, document.id(), event.eventId(), objectDeleteFailure);
+                    markFailed(tenantId, document.id(), originalFailure);
+                    return;
+                }
+            }
+
+            tenantJdbcExecutor.execute(tenantId, jdbc -> {
+                documentRepository.deleteChunks(jdbc, tenantId.value(), document.id());
+                jdbc.update("""
+                        update documents
+                           set status = 'DELETED', failure_reason = ?, updated_at = now()
+                         where tenant_id = ? and id = ? and status in ('STORED', 'PROCESSING', 'FAILED')
+                        """, FAILURE_REASON, tenantId.value(), document.id());
+                return null;
+            });
+            log.warn("Failed document cleaned up and marked DELETED: tenantId={} documentId={} eventId={}",
+                    tenantId, document.id(), event.eventId());
+        } catch (RuntimeException cleanupFailure) {
+            originalFailure.addSuppressed(cleanupFailure);
+            log.error("Failed-document cleanup could not complete: tenantId={} documentId={} eventId={}",
+                    tenantId, event.documentId(), event.eventId(), cleanupFailure);
+            markFailed(tenantId, event.documentId(), cleanupFailure);
+        }
+    }
+
+    private void markFailed(TenantId tenantId, java.util.UUID documentId, Exception cause) {
         try {
             tenantJdbcExecutor.execute(tenantId, jdbc -> jdbc.update("""
                     update documents
                        set status = 'FAILED', failure_reason = ?, updated_at = now()
-                     where tenant_id = ? and id = ? and status in ('STORED', 'PROCESSING')
+                     where tenant_id = ? and id = ? and status in ('STORED', 'PROCESSING', 'FAILED')
                     """, FAILURE_REASON, tenantId.value(), documentId));
         } catch (RuntimeException statusFailure) {
+            cause.addSuppressed(statusFailure);
             log.error("Could not save ingestion failure state: tenantId={} documentId={}",
                     tenantId, documentId, statusFailure);
         }

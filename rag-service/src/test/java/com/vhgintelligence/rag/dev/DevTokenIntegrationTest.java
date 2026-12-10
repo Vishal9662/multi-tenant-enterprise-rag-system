@@ -1,7 +1,6 @@
 package com.vhgintelligence.rag.dev;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.jayway.jsonpath.JsonPath;
@@ -11,7 +10,6 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -31,7 +29,7 @@ class DevTokenIntegrationTest extends PostgresBackedTest {
 
     @Test
     void mintedTokenIsAcceptedByTheApi() throws Exception {
-        UUID tenant = UUID.randomUUID();
+        UUID tenant = registerTenant();
 
         String body = mockMvc.perform(get("/dev/token").param("tenant", tenant.toString()))
                 .andExpect(status().isOk())
@@ -39,10 +37,8 @@ class DevTokenIntegrationTest extends PostgresBackedTest {
 
         String token = JsonPath.read(body, "$.token");
 
-        mockMvc.perform(post("/api/v1/chat")
-                        .header("Authorization", "Bearer " + token)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"message\":\"hello\"}"))
+        mockMvc.perform(get("/api/v1/documents")
+                        .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk());
     }
 

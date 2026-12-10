@@ -48,11 +48,25 @@ vhg:
       jwk-set-uri: ${VHG_JWT_JWK_SET_URI:}
       # Development-only HS256 secret. Empty by default so a missing trust anchor fails fast.
       secret: ${VHG_JWT_SECRET:}
+    admin:
+      # Platform-admin role used by tenant lifecycle APIs. A dotted path supports nested claims
+      # such as Keycloak's realm_access.roles. Missing or malformed values deny by default.
+      role-claim: ${VHG_ADMIN_ROLE_CLAIM:roles}
+      role: ${VHG_ADMIN_ROLE:vhg-platform-admin}
   ingestion:
     outbox:
       enabled: ${VHG_OUTBOX_PUBLISHER_ENABLED:false}
       topic: ${VHG_INGESTION_TOPIC:document-ingestion-v1}
       poll-delay: ${VHG_OUTBOX_POLL_DELAY:1000}
+  tenant:
+    offboarding:
+      # Terminal purge runs by default: leaving suspended tenant data behind is never acceptable.
+      enabled: ${VHG_TENANT_OFFBOARDING_ENABLED:true}
+      poll-delay: ${VHG_TENANT_OFFBOARDING_POLL_DELAY:15000}
+      # A purge is leased for this long so a second instance does not duplicate work.
+      lease: ${VHG_TENANT_OFFBOARDING_LEASE:5m}
+      backoff-initial: ${VHG_TENANT_OFFBOARDING_BACKOFF_INITIAL:30s}
+      backoff-max: ${VHG_TENANT_OFFBOARDING_BACKOFF_MAX:1h}
   embedding:
     provider: ${VHG_EMBEDDING_PROVIDER:voyage}
     base-url: ${VHG_EMBEDDING_BASE_URL:https://api.voyageai.com}

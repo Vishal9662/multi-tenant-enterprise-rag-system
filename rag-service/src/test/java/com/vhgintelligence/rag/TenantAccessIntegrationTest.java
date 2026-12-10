@@ -1,5 +1,6 @@
 package com.vhgintelligence.rag;
 
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -46,14 +47,13 @@ class TenantAccessIntegrationTest extends PostgresBackedTest {
 
     @Test
     void acceptsAValidTokenWithATenantClaim() throws Exception {
-        String token = token(UUID.randomUUID().toString(), Instant.now().plusSeconds(300));
+        UUID tenant = registerTenant();
+        String token = token(tenant.toString(), Instant.now().plusSeconds(300));
 
-        mockMvc.perform(post("/api/v1/chat")
-                        .header("Authorization", "Bearer " + token)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"message\":\"hello\"}"))
+        mockMvc.perform(get("/api/v1/documents")
+                        .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
-                .andExpect(content().string(org.hamcrest.Matchers.containsString("hello")));
+                .andExpect(content().json("[]"));
     }
 
     @Test
@@ -96,15 +96,38 @@ class TenantAccessIntegrationTest extends PostgresBackedTest {
 
     @Test
     void ignoresAClientSuppliedTenantHeader() throws Exception {
-        String token = token(UUID.randomUUID().toString(), Instant.now().plusSeconds(300));
+        UUID tenant = registerTenant();
+        String token = token(tenant.toString(), Instant.now().plusSeconds(300));
 
         // A spoofed header must not change the outcome: the claim is the only source of truth.
-        mockMvc.perform(post("/api/v1/chat")
+        mockMvc.perform(get("/api/v1/documents")
                         .header("Authorization", "Bearer " + token)
-                        .header("X-Tenant-Id", UUID.randomUUID().toString())
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"message\":\"hello\"}"))
+                        .header("X-Tenant-Id", UUID.randomUUID().toString()))
                 .andExpect(status().isOk());
+    }
+
+    @Test
+    void rejectsAnUnregisteredTenant() throws Exception {
+        String token = token(UUID.randomUUID().toString(), Instant.now().plusSeconds(300));
+
+        mockMvc.perform(get("/api/v1/documents")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.type").value(
+                        org.hamcrest.Matchers.containsString("unknown-tenant")));
+    }
+
+    @Test
+    void rejectsASuspendedTenant() throws Exception {
+        UUID tenant = registerTenant();
+        jdbcTemplate.update("update tenants set status = 'SUSPENDED' where id = ?", tenant);
+        String token = token(tenant.toString(), Instant.now().plusSeconds(300));
+
+        mockMvc.perform(get("/api/v1/documents")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.type").value(
+                        org.hamcrest.Matchers.containsString("tenant-not-active")));
     }
 
     private static String token(String tenantClaim, Instant expiresAt) {

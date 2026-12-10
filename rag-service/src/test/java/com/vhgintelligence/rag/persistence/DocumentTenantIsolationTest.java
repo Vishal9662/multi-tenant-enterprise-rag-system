@@ -195,6 +195,9 @@ class DocumentTenantIsolationTest extends PostgresBackedTest {
                   join pg_namespace n on n.oid = c.relnamespace
                  where n.nspname = 'public'
                    and c.relkind = 'r'
+                   -- Control-plane audit rows carry tenant_id as a reference but are global
+                   -- platform data, not tenant-owned content; they intentionally have no RLS.
+                   and c.relname <> 'tenant_audit_events'
                    and exists (select 1 from information_schema.columns col
                                 where col.table_schema = 'public'
                                   and col.table_name = c.relname

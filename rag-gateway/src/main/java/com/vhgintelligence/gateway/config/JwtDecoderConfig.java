@@ -20,7 +20,7 @@ import org.springframework.util.StringUtils;
  * {@code ReactiveJwtDecoder} variant. Both read the same configuration properties.
  */
 @Configuration
-@EnableConfigurationProperties(JwtProperties.class)
+@EnableConfigurationProperties({JwtProperties.class, AdminSecurityProperties.class})
 public class JwtDecoderConfig {
 
     private static final Logger log = LoggerFactory.getLogger(JwtDecoderConfig.class);
