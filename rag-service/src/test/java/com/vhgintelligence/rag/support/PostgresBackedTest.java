@@ -3,6 +3,9 @@ package com.vhgintelligence.rag.support;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -38,6 +41,23 @@ public abstract class PostgresBackedTest {
 
     static {
         POSTGRES.start();
+    }
+
+    @Autowired
+    protected JdbcTemplate jdbcTemplate;
+
+    /** Registers an ACTIVE tenant so request-path tests can pass tenant enforcement. */
+    protected UUID registerTenant() {
+        return registerTenant("test-" + UUID.randomUUID());
+    }
+
+    protected UUID registerTenant(String slug) {
+        UUID tenantId = UUID.randomUUID();
+        jdbcTemplate.update("""
+                insert into tenants (id, slug, name, status, version, created_by, updated_by)
+                values (?, ?, ?, 'ACTIVE', 0, 'test-suite', 'test-suite')
+                """, tenantId, slug, "Test tenant " + tenantId);
+        return tenantId;
     }
 
     @DynamicPropertySource

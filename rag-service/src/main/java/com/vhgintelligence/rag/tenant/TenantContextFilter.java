@@ -35,16 +35,26 @@ public class TenantContextFilter extends OncePerRequestFilter {
     private static final Logger log = LoggerFactory.getLogger(TenantContextFilter.class);
 
     private static final String PROBLEM_BASE = "https://vhg-intelligence.dev/problems/";
+    private static final String ADMIN_PATH_PREFIX = "/api/v1/admin/";
 
     private final ObjectMapper objectMapper;
+    private final TenantRegistry tenantRegistry;
 
-    public TenantContextFilter(ObjectMapper objectMapper) {
+    public TenantContextFilter(ObjectMapper objectMapper, TenantRegistry tenantRegistry) {
         this.objectMapper = objectMapper;
+        this.tenantRegistry = tenantRegistry;
     }
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
                                     FilterChain filterChain) throws ServletException, IOException {
+
+        // Admin control-plane requests are authorized by a platform role, not by a tenant claim.
+        // They must still pass through the resource server before reaching here.
+        if (isAdminRequest(request)) {
+            filterChain.doFilter(request, response);
+            return;
+        }
 
         Jwt jwt = currentJwt();
         if (jwt == null) {
@@ -68,6 +78,23 @@ public class TenantContextFilter extends OncePerRequestFilter {
             return;
         }
 
+        try {
+            tenantRegistry.requireActive(tenantId);
+        } catch (UnknownTenantException ex) {
+            writeProblem(response, HttpStatus.FORBIDDEN, "unknown-tenant",
+                    "Tenant is not registered");
+            return;
+        } catch (InactiveTenantException ex) {
+            writeProblem(response, HttpStatus.FORBIDDEN, "tenant-not-active",
+                    "Tenant is " + ex.status().name().toLowerCase(java.util.Locale.ROOT));
+            return;
+        } catch (TenantRegistryUnavailableException ex) {
+            response.setHeader("Retry-After", "5");
+            writeProblem(response, HttpStatus.SERVICE_UNAVAILABLE, "tenant-registry-unavailable",
+                    "Tenant registry is unavailable; retry later");
+            return;
+        }
+
         TenantContext.set(tenantId);
         MDC.put(TenantContext.MDC_KEY, tenantId.toString());
         log.debug("Tenant context established for {} {}", request.getMethod(), request.getRequestURI());
@@ -87,6 +114,14 @@ public class TenantContextFilter extends OncePerRequestFilter {
         // A Jwt principal only exists after successful token validation; anonymous principals are
         // strings, so they fall through to Spring Security's 401.
         return authentication.getPrincipal() instanceof Jwt jwt ? jwt : null;
+    }
+
+    private static boolean isAdminRequest(HttpServletRequest request) {
+        String contextPath = request.getContextPath();
+        String path = contextPath == null || contextPath.isEmpty()
+                ? request.getRequestURI()
+                : request.getRequestURI().substring(contextPath.length());
+        return path.startsWith(ADMIN_PATH_PREFIX);
     }
 
     private void writeProblem(HttpServletResponse response, HttpStatus status, String type,

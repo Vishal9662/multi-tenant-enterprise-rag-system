@@ -7,7 +7,11 @@ import com.vhgintelligence.rag.persistence.ChunkSearchRepository;
 import com.vhgintelligence.rag.persistence.RetrievedChunk;
 import com.vhgintelligence.rag.persistence.TenantJdbcExecutor;
 import com.vhgintelligence.rag.tenant.TenantId;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -56,9 +60,14 @@ public class ChatService {
 
         String searchQuery = initial.searchRequest().query();
         List<Double> vector = embeddingClient.embed(searchQuery, tenantId.toString());
-        List<RetrievedChunk> chunks = tenantJdbcExecutor.execute(tenantId,
-                jdbc -> chunkSearchRepository.search(jdbc, tenantId.value(), vector,
-                        Math.max(1, Math.min(retrievalProperties.topK(), 10))));
+        int limit = Math.max(1, Math.min(retrievalProperties.topK(), 10));
+        int candidateLimit = Math.min(Math.max(limit * 4, limit), 40);
+        List<RetrievedChunk> candidates = tenantJdbcExecutor.execute(tenantId,
+                jdbc -> chunkSearchRepository.search(jdbc, tenantId.value(), vector, candidateLimit));
+        List<RetrievedChunk> chunks = diversifyByDocument(candidates, limit);
+        log.info("Chat retrieval selected chunks: tenantId={} candidateCount={} selectedCount={} distinctDocumentCount={}",
+                tenantId, candidates.size(), chunks.size(),
+                chunks.stream().map(RetrievedChunk::documentId).distinct().count());
         String answer = groqChatClient.finish(initial, chunks, tenantId.toString());
         List<ChatResponse.Source> sources = chunks.stream().map(chunk ->
                 new ChatResponse.Source(chunk.documentId(), chunk.filename(), chunk.chunkIndex(),
@@ -66,6 +75,35 @@ public class ChatService {
         log.info("Chat response completed: tenantId={} sourceCount={} distinctDocumentCount={}",
                 tenantId, sources.size(), sources.stream().map(ChatResponse.Source::documentId).distinct().count());
         return new ChatResponse(answer, sources);
+    }
+
+    private List<RetrievedChunk> diversifyByDocument(List<RetrievedChunk> candidates, int limit) {
+        if (candidates.size() <= limit) {
+            return candidates;
+        }
+        Map<UUID, List<RetrievedChunk>> byDocument = new LinkedHashMap<>();
+        for (RetrievedChunk chunk : candidates) {
+            byDocument.computeIfAbsent(chunk.documentId(), ignored -> new ArrayList<>()).add(chunk);
+        }
+        if (byDocument.size() <= 1) {
+            return candidates.subList(0, limit);
+        }
+
+        List<RetrievedChunk> selected = new ArrayList<>(limit);
+        boolean added;
+        do {
+            added = false;
+            for (List<RetrievedChunk> documentChunks : byDocument.values()) {
+                if (selected.size() >= limit) {
+                    return selected;
+                }
+                if (!documentChunks.isEmpty()) {
+                    selected.add(documentChunks.removeFirst());
+                    added = true;
+                }
+            }
+        } while (added && selected.size() < limit);
+        return selected;
     }
 
     private String excerpt(String content) {

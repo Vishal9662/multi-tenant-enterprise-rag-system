@@ -9,15 +9,22 @@ import com.vhgintelligence.rag.persistence.OutboxRepository;
 import com.vhgintelligence.rag.persistence.TenantJdbcExecutor;
 import com.vhgintelligence.rag.storage.DocumentObjectStore;
 import com.vhgintelligence.rag.tenant.TenantId;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.util.UUID;
 
 import com.vhgintelligence.rag.util.Constants;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ProblemDetail;
 import org.springframework.stereotype.Service;
+import org.springframework.web.ErrorResponseException;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -51,25 +58,43 @@ public class DocumentService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A filename is required");
         }
 
+        byte[] content = readContent(file);
+        String contentSha256 = sha256(content);
         UUID documentId = UUID.randomUUID();
         String objectKey = "tenants/" + tenantId + "/documents/" + documentId + "/original";
         String contentType = file.getContentType() == null || file.getContentType().isBlank()
                 ? DEFAULT_CONTENT_TYPE : file.getContentType();
         DocumentRecord document = new DocumentRecord(documentId, tenantId.value(), filename,
-                contentType, file.getSize(), DocumentStatus.UPLOADING, objectKey, null);
+                contentType, file.getSize(), DocumentStatus.UPLOADING, objectKey, null, contentSha256);
 
-        tenantJdbcExecutor.execute(tenantId, jdbc -> {
-            documentRepository.insert(jdbc, document);
-            return null;
-        });
+        try {
+            tenantJdbcExecutor.execute(tenantId, jdbc -> {
+                documentRepository.insert(jdbc, document);
+                return null;
+            });
+        } catch (DataIntegrityViolationException ex) {
+            DocumentRecord existing = tenantJdbcExecutor.execute(tenantId, jdbc ->
+                    documentRepository.findActiveByContentHash(jdbc, tenantId.value(), contentSha256)
+                            .orElse(null));
+            if (existing != null) {
+                log.warn("Rejected duplicate document upload: tenantId={} existingDocumentId={} "
+                        + "existingStatus={} sizeBytes={}", tenantId, existing.id(),
+                        existing.status(), file.getSize());
+                throw duplicateUpload(existing);
+            }
+            log.warn("Duplicate upload conflict without an active matching document: tenantId={} sizeBytes={}",
+                    tenantId, file.getSize());
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "A document with the same content already exists for this tenant");
+        }
 
         boolean objectStored = false;
-        try (InputStream input = file.getInputStream()) {
-            objectStore.put(objectKey, input, file.getSize(), contentType);
+        try {
+            objectStore.put(objectKey, new ByteArrayInputStream(content), content.length, contentType);
             objectStored = true;
-            log.info("Original document stored: tenantId={} documentId={} sizeBytes={}",
-                    tenantId, documentId, file.getSize());
-        } catch (IOException | RuntimeException ex) {
+            log.info("Original document stored: tenantId={} documentId={} sizeBytes={} sha256={}",
+                    tenantId, documentId, file.getSize(), contentSha256);
+        } catch (RuntimeException ex) {
             if (objectStored) {
                 try {
                     objectStore.delete(objectKey);
@@ -110,8 +135,8 @@ public class DocumentService {
             throw databaseFailure;
         }
 
-        log.info("Document upload completed: tenantId={} documentId={} status={}",
-                tenantId, documentId, DocumentStatus.STORED);
+        log.info("Document upload completed: tenantId={} documentId={} status={} sha256={}",
+                tenantId, documentId, DocumentStatus.STORED, contentSha256);
         log.info("Document ingestion event queued: tenantId={} documentId={} eventType=DOCUMENT_STORED",
                 tenantId, documentId);
         return new IngestionResponse(documentId, filename, file.getSize(), DocumentStatus.STORED.name());
@@ -203,5 +228,33 @@ public class DocumentService {
     private DocumentDetailsResponse details(DocumentRecord document) {
         return new DocumentDetailsResponse(document.id(), document.filename(), document.contentType(),
                 document.sizeBytes(), document.status().name(), document.failureReason());
+    }
+
+    private static byte[] readContent(MultipartFile file) {
+        try {
+            return file.getBytes();
+        } catch (IOException ex) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Could not read uploaded file", ex);
+        }
+    }
+
+    private static String sha256(byte[] content) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            return HexFormat.of().formatHex(digest.digest(content));
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("SHA-256 is not available", ex);
+        }
+    }
+
+    private static ErrorResponseException duplicateUpload(DocumentRecord existing) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT,
+                "A document with the same content already exists for this tenant");
+        problem.setTitle("Duplicate document upload");
+        problem.setProperty("code", Constants.DUPLICATE_UPLOAD_FAILURE);
+        problem.setProperty("existingDocumentId", existing.id());
+        problem.setProperty("existingStatus", existing.status().name());
+        return new ErrorResponseException(HttpStatus.CONFLICT, problem, null);
     }
 }

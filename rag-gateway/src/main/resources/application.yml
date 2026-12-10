@@ -15,6 +15,13 @@ spring:
                 - 'RewritePath=/api/v1/rag/(?<segment>.*), /api/v1/$\{segment}'
                 # Tenant identity must come from the token only (ADR-0002): drop client headers.
                 - RemoveRequestHeader=X-Tenant-Id
+            - id: rag-admin
+              uri: ${RAG_SERVICE_URL:http://localhost:8081}
+              predicates:
+                - Path=/api/v1/admin/**
+              filters:
+                # Admin paths keep their names; the service enforces the role again.
+                - RemoveRequestHeader=X-Tenant-Id
 server:
   port: 8080
 
@@ -23,6 +30,9 @@ vhg:
     jwt:
       jwk-set-uri: ${VHG_JWT_JWK_SET_URI:}
       secret: ${VHG_JWT_SECRET:}
+    admin:
+      role-claim: ${VHG_ADMIN_ROLE_CLAIM:roles}
+      role: ${VHG_ADMIN_ROLE:vhg-platform-admin}
 
 management:
   endpoints:

@@ -10,5 +10,6 @@ public record DocumentRecord(
         long sizeBytes,
         DocumentStatus status,
         String storageKey,
-        String failureReason) {
+        String failureReason,
+        String contentSha256) {
 }

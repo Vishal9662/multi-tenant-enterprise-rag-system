@@ -18,29 +18,47 @@ public class DocumentRepository {
                     rs.getLong("size_bytes"),
                     DocumentStatus.valueOf(rs.getString("status")),
                     rs.getString("storage_key"),
-                    rs.getString("failure_reason"));
+                    rs.getString("failure_reason"),
+                    rs.getString("content_sha256"));
 
     public void insert(JdbcOperations jdbc, DocumentRecord document) {
         jdbc.update("""
                 insert into documents
-                    (id, tenant_id, filename, content_type, size_bytes, status, storage_key)
-                values (?, ?, ?, ?, ?, ?, ?)
+                    (id, tenant_id, filename, content_type, size_bytes, status, storage_key,
+                     content_sha256)
+                values (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 document.id(), document.tenantId(), document.filename(), document.contentType(),
-                document.sizeBytes(), document.status().name(), document.storageKey());
+                document.sizeBytes(), document.status().name(), document.storageKey(),
+                document.contentSha256());
     }
 
     public Optional<DocumentRecord> findById(JdbcOperations jdbc, UUID tenantId, UUID documentId) {
         return jdbc.query("""
-                select id, tenant_id, filename, content_type, size_bytes, status, storage_key, failure_reason
+                select id, tenant_id, filename, content_type, size_bytes, status, storage_key,
+                       failure_reason, content_sha256
                   from documents
                  where tenant_id = ? and id = ?
                 """, DOCUMENT_ROW_MAPPER, tenantId, documentId).stream().findFirst();
     }
 
+    public Optional<DocumentRecord> findActiveByContentHash(JdbcOperations jdbc, UUID tenantId,
+                                                            String contentSha256) {
+        return jdbc.query("""
+                select id, tenant_id, filename, content_type, size_bytes, status, storage_key,
+                       failure_reason, content_sha256
+                  from documents
+                 where tenant_id = ? and content_sha256 = ?
+                   and status not in ('DELETED', 'FAILED')
+                 order by created_at desc, id
+                 limit 1
+                """, DOCUMENT_ROW_MAPPER, tenantId, contentSha256).stream().findFirst();
+    }
+
     public java.util.List<DocumentRecord> findAll(JdbcOperations jdbc, UUID tenantId) {
         return jdbc.query("""
-                select id, tenant_id, filename, content_type, size_bytes, status, storage_key, failure_reason
+                select id, tenant_id, filename, content_type, size_bytes, status, storage_key,
+                       failure_reason, content_sha256
                   from documents
                  where tenant_id = ?
                  order by created_at desc
