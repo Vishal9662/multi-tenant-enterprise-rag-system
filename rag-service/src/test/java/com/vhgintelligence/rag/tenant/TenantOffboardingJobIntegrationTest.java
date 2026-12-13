@@ -47,11 +47,21 @@ class TenantOffboardingJobIntegrationTest extends PostgresBackedTest {
         assertThat(tenantRepository.requestOffboarding(jdbcTemplate, tenantId, 0,
                 "retention expired", "corr-job-1", "test-admin")).isEqualTo(1);
         tenantJdbcExecutor.execute(TenantId.of(tenantId), jdbc -> {
+            UUID roleId = UUID.randomUUID();
+            UUID memberId = UUID.randomUUID();
+            jdbc.update("insert into tenant_roles (id, tenant_id, name, description, created_at, updated_at) values (?,?,?,?, now(), now())",
+                    roleId, tenantId, "EMPLOYEE", "test");
+            jdbc.update("insert into tenant_members (id, tenant_id, issuer, subject, email, display_name, status, created_at, updated_at, created_by, updated_by) values (?,?,?,?,?,?, 'ACTIVE', now(), now(), 'test','test')",
+                    memberId, tenantId, "https://issuer.test", "user-1", "u1@test.local", "User 1");
+            jdbc.update("insert into tenant_member_roles (tenant_id, member_id, role_id, created_at, created_by) values (?,?,?, now(), 'test')",
+                    tenantId, memberId, roleId);
             jdbc.update("""
                     insert into documents
                         (id, tenant_id, filename, content_type, size_bytes, status, storage_key)
                     values (?, ?, 'policy.txt', 'text/plain', 5, 'READY', ?)
                     """, documentId, tenantId, storageKey);
+            jdbc.update("insert into document_audience_roles (tenant_id, document_id, role_id, created_at, created_by) values (?,?,?, now(), 'test')",
+                    tenantId, documentId, roleId);
             jdbc.update("""
                     insert into chunks (id, tenant_id, document_id, chunk_index, content)
                     values (?, ?, ?, 0, 'chunk text')
@@ -86,6 +96,10 @@ class TenantOffboardingJobIntegrationTest extends PostgresBackedTest {
         assertThat(tenantScopedCount(tenantId, "documents")).isZero();
         assertThat(tenantScopedCount(tenantId, "chunks")).isZero();
         assertThat(tenantScopedCount(tenantId, "outbox_events")).isZero();
+        assertThat(tenantScopedCount(tenantId, "document_audience_roles")).isZero();
+        assertThat(tenantScopedCount(tenantId, "tenant_member_roles")).isZero();
+        assertThat(tenantScopedCount(tenantId, "tenant_members")).isZero();
+        assertThat(tenantScopedCount(tenantId, "tenant_roles")).isZero();
         assertThat(auditCount(tenantId, "OFFBOARD_COMPLETE")).isEqualTo(1);
 
         tenantOffboardingJob.purgeDueTenants();

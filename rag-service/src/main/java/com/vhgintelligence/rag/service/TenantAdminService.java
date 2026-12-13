@@ -1,17 +1,27 @@
 package com.vhgintelligence.rag.service;
 
 import com.vhgintelligence.rag.dto.CreateTenantRequest;
+import com.vhgintelligence.rag.dto.InitialTenantAdminRequest;
+import com.vhgintelligence.rag.dto.InitialTenantRoleRequest;
 import com.vhgintelligence.rag.dto.TenantAuditResponse;
 import com.vhgintelligence.rag.dto.TenantOffboardRequest;
 import com.vhgintelligence.rag.dto.TenantResponse;
 import com.vhgintelligence.rag.dto.TenantStatusChangeRequest;
+import com.vhgintelligence.rag.persistence.TenantAuthorizationRepository;
 import com.vhgintelligence.rag.persistence.TenantRepository;
 import com.vhgintelligence.rag.tenant.TenantAuditRecord;
+import com.vhgintelligence.rag.tenant.TenantMemberRecord;
 import com.vhgintelligence.rag.tenant.TenantRecord;
+import com.vhgintelligence.rag.tenant.TenantRoleRecord;
 import com.vhgintelligence.rag.tenant.TenantStatus;
 import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -33,10 +43,13 @@ public class TenantAdminService {
 
     private final JdbcTemplate jdbcTemplate;
     private final TenantRepository tenantRepository;
+    private final TenantAuthorizationRepository tenantAuthorizationRepository;
 
-    public TenantAdminService(JdbcTemplate jdbcTemplate, TenantRepository tenantRepository) {
+    public TenantAdminService(JdbcTemplate jdbcTemplate, TenantRepository tenantRepository,
+                              TenantAuthorizationRepository tenantAuthorizationRepository) {
         this.jdbcTemplate = jdbcTemplate;
         this.tenantRepository = tenantRepository;
+        this.tenantAuthorizationRepository = tenantAuthorizationRepository;
     }
 
     @Transactional
@@ -69,9 +82,48 @@ public class TenantAdminService {
 
         tenantRepository.insertAudit(jdbcTemplate, new TenantAuditRecord(UUID.randomUUID(), id,
                 actor, "CREATE", null, TenantStatus.ACTIVE.name(), null, correlationId, now));
-        log.info("Tenant created: tenantId={} slug={} status={} version={} actor={}",
-                id, slug, TenantStatus.ACTIVE, 0, actor);
+        bootstrapAuthorization(id, request, actor, now);
+        log.info("Tenant created: tenantId={} slug={} status={} version={} actor={} bootstrapRoles={} bootstrapAdmin={}",
+                id, slug, TenantStatus.ACTIVE, 0, actor,
+                request.initialRoles() != null, request.initialAdmin() != null);
         return TenantResponse.from(candidate);
+    }
+
+    private void bootstrapAuthorization(UUID tenantId, CreateTenantRequest request, String actor, Instant now) {
+        if (request.initialRoles() == null && request.initialAdmin() == null) {
+            return;
+        }
+        jdbcTemplate.queryForObject("select set_config('app.tenant_id', ?, true)", String.class, tenantId.toString());
+        Map<String, UUID> roleIds = new LinkedHashMap<>();
+        if (request.initialRoles() != null) {
+            for (InitialTenantRoleRequest role : request.initialRoles()) {
+                String roleName = normalizeRoleName(role.name());
+                UUID roleId = UUID.randomUUID();
+                tenantAuthorizationRepository.insertRole(jdbcTemplate,
+                        new TenantRoleRecord(roleId, tenantId, roleName, blankToNull(role.description()), now, now));
+                roleIds.put(roleName, roleId);
+            }
+        }
+        InitialTenantAdminRequest admin = request.initialAdmin();
+        if (admin == null) {
+            return;
+        }
+        List<String> adminRoles = normalizeRoleNames(admin.roles());
+        for (String roleName : adminRoles) {
+            roleIds.computeIfAbsent(roleName, missing -> {
+                UUID roleId = UUID.randomUUID();
+                tenantAuthorizationRepository.insertRole(jdbcTemplate,
+                        new TenantRoleRecord(roleId, tenantId, missing, "Bootstrapped role", now, now));
+                return roleId;
+            });
+        }
+        TenantMemberRecord member = new TenantMemberRecord(UUID.randomUUID(), tenantId,
+                admin.issuer().trim(), admin.subject().trim(), blankToNull(admin.email()),
+                blankToNull(admin.displayName()), "INVITED", now, now, actor, actor);
+        tenantAuthorizationRepository.insertMember(jdbcTemplate, member);
+        List<UUID> assigned = adminRoles.stream().map(roleIds::get).toList();
+        tenantAuthorizationRepository.replaceMemberRoles(jdbcTemplate, tenantId, member.id(), assigned, actor);
+        log.info("Tenant bootstrapped: tenantId={} adminMemberId={} roles={}", tenantId, member.id(), adminRoles);
     }
 
     @Transactional(readOnly = true)
@@ -236,6 +288,24 @@ public class TenantAdminService {
 
     private static String blankToNull(String value) {
         return value == null || value.isBlank() ? null : value.trim();
+    }
+
+    private static List<String> normalizeRoleNames(List<String> roles) {
+        if (roles == null || roles.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "At least one role is required");
+        }
+        Set<String> normalized = new LinkedHashSet<>();
+        for (String role : roles) {
+            normalized.add(normalizeRoleName(role));
+        }
+        return List.copyOf(normalized);
+    }
+
+    private static String normalizeRoleName(String role) {
+        if (role == null || role.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Role name is required");
+        }
+        return role.trim().toUpperCase(Locale.ROOT);
     }
 
     private static ResponseStatusException versionConflict(UUID tenantId, int expected, int actual) {

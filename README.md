@@ -1,182 +1,252 @@
-# VHG Intelligence — Multi-Tenant Enterprise RAG Platform
+# VHG Intelligence — Multi-Tenant RAG Platform
 
-**A secure, scalable, production-oriented Retrieval-Augmented Generation (RAG) platform for enterprise knowledge systems.**
-
-VHG Intelligence explores how organizations can securely ingest, manage, and query their own knowledge through AI, with an architectural focus on tenant isolation, asynchronous processing, reliability, and independent scalability.
-
-> **Architecture status:** The diagrams describe the intended target architecture. Specific capabilities and production guarantees should be considered implemented only when supported by code, tests, and deployment evidence.
+VHG Intelligence is an enterprise knowledge platform that helps organizations make trusted information easier to find and use. Teams can organize internal documents, control who can access them, and ask questions in natural language to receive answers grounded in their organization's sources.
 
 ## Vision
 
-Build an enterprise knowledge platform that transforms internal documents into accessible, context-aware AI experiences while preserving strict boundaries between organizations.
+Make organizational knowledge accessible at the moment people need it—while preserving the ownership, permissions, and context that make that knowledge trustworthy.
 
-## Purpose and Goals
+## Purpose and goals
 
-VHG Intelligence aims to demonstrate the engineering principles behind enterprise RAG beyond a basic chatbot:
+VHG Intelligence is designed to help organizations:
 
-- Tenant isolation enforced across document processing, storage, and retrieval.
-- Asynchronous document ingestion that decouples uploads from processing.
-- Context-grounded answers with relevant source attribution.
-- Independent scaling of ingestion workloads and query services.
-- Resilient processing with idempotency, retries, and failure handling.
-- Observable, measurable, and extensible architecture.
+- Turn scattered documents into a searchable, useful knowledge source.
+- Give employees clear, role-based access to the information relevant to their work.
+- Get direct answers with source references, so people can trace an answer back to its supporting material.
+- Keep each organization's data isolated throughout storage, processing, and retrieval.
+- Support a dependable knowledge lifecycle, from document upload and processing through tenant administration and offboarding.
 
-## Architecture at a Glance
-![vhg-architecture-overview.png](../../vhg-architecture-overview.png)
-VHG Intelligence architecture overview
+The platform brings secure document management and AI-assisted knowledge discovery together, with access controls and source grounding built into the experience.
 
-The target design uses independently deployable services for distinct responsibilities. Kafka decouples document ingestion from processing, while the query path remains synchronous to support low-latency interactions.
+## What the platform provides
+
+- **Tenant-aware security:** JWT-authenticated requests derive tenant identity from the validated token. PostgreSQL row-level security (RLS), tenant-scoped repository operations, and tenant ownership constraints protect tenant data throughout ingestion and retrieval.
+- **Role-based document access:** Tenant administrators manage members and roles. Each uploaded document is assigned an audience of roles, and both document APIs and chat retrieval enforce that audience.
+- **Reliable document lifecycle:** Originals are stored separately from metadata and embeddings. Kafka-backed processing extracts, chunks, and embeds documents asynchronously, with claim fencing, lease recovery, bounded retries, and dead-letter routing.
+- **Grounded answers:** Questions are embedded, matched against authorized document chunks, and sent with retrieved context to the language model. Answers include source references.
+- **Tenant lifecycle management:** Platform administrators can create, suspend, restore, and offboard tenants. Administrative lifecycle actions are version-checked and audited; offboarding purges tenant data.
+- **Operational visibility:** Structured logs and metrics report processing outcomes, durations, extracted sizes, chunk counts, provider retries, and Kafka retry/dead-letter activity.
+
+## Architecture
 
 ```mermaid
-flowchart TB
-    Client[Client Applications] --> Gateway[API Gateway]
-    Gateway --> Ingestion[Ingestion Service]
-    Gateway --> RAG[RAG Query Service]
-    Ingestion --> Objects[(S3-compatible Object Storage)]
-    Ingestion --> Kafka[(Apache Kafka)]
-    Kafka --> Workers[Document Processing Workers]
-    Workers --> Objects
-    Workers --> DB[(PostgreSQL + pgvector)]
-    RAG --> DB
-    RAG --> Embed[Embedding Model]
-    RAG --> LLM[LLM Provider]
+flowchart LR
+    Client[Web or API client] --> Gateway[API Gateway]
+    Gateway --> Service[RAG Service]
+    Service --> DB[(PostgreSQL + pgvector)]
+    Service --> Objects[(S3-compatible object storage)]
+    Service --> Outbox[Transactional outbox]
+    Outbox --> Kafka[(Apache Kafka)]
+    Kafka --> Worker[Ingestion Worker]
+    Worker --> Objects
+    Worker --> Voyage[Voyage AI embeddings]
+    Worker --> DB
+    Service --> Voyage
+    Service --> Groq[Groq chat completions]
 ```
 
-## Technology Stack
+The `rag-service` owns authenticated APIs, tenant and document lifecycle, authorization, chat orchestration, and retrieval. It records document metadata and an outbox event transactionally. A relay publishes versioned events to Kafka, where the separate `ingestion-worker` processes documents and persists vectors. Chat uses the same tenant- and role-scoped database to retrieve source material before generating an answer.
 
-| Technology | Responsibility |
-|---|---|
-| Java 21 | Core application development |
-| Spring Boot | Application framework for services |
-| Spring Cloud Gateway | API routing and entry point |
-| Apache Kafka | Asynchronous event streaming and workload decoupling |
-| PostgreSQL | Relational persistence and document metadata |
-| pgvector | Vector storage and similarity search |
-| SeaweedFS (local) | S3-compatible storage for original document files |
-| AWS SDK for Java 2.x | S3 client boundary, configurable for SeaweedFS or hosted S3 |
-| Embedding model | Hosted Voyage AI `voyage-4` (1024D); local BGE-M3 remains an opt-in Compose profile |
-| LLM provider | Generate answers from retrieved context |
-| Docker | Containerized development and deployment |
-| Observability tooling | Logs, metrics, traces, and operational visibility |
+## Sequence diagrams
 
-The exact embedding model, LLM provider, and supporting infrastructure may vary by deployment and implementation needs.
-
-## Key Architectural Decisions
-
-### 1. Microservices with explicit responsibilities
-
-- **API Gateway:** Entry point and request routing.
-- **Ingestion Service:** Document submission and ingestion coordination.
-- **Document Processing Workers:** Parsing, chunking, embedding, and persistence.
-- **RAG Query Service:** Retrieval orchestration and answer generation.
-
-Services should be separated where independent deployment, scaling, or ownership justifies the operational cost. Microservices alone do not guarantee scalability or reliability.
-
-### 2. Asynchronous ingestion with Kafka
-
-Document processing can be expensive and variable in duration. Kafka buffers ingestion events and decouples client-facing APIs from background processing.
-
-Production considerations include idempotent consumers, bounded retries, dead-letter handling, event versioning, consumer log monitoring, and reliable event publication. An outbox pattern can help address consistency between database writes and event publication.
-
-### 3. Tenant isolation as a security boundary
-
-Tenant identity must be validated and enforced server-side. Documents, chunks, processing events, and retrieval operations must remain associated with an authorized tenant. Similarity searches must apply tenant scope before returning candidate content.
-
-Database-level protections, such as PostgreSQL row-level security, may provide defense in depth where appropriate. Gateway checks alone are not sufficient; downstream services must also enforce access boundaries.
-
-### 4. Retrieval-Augmented Generation
-
-The query workflow embeds the question, retrieves relevant tenant-authorized chunks, builds context, and asks an LLM to generate a grounded response. Source references and retrieval quality should be treated as explicit concerns rather than assumed properties of an LLM response.
-
-### 5. Reliability and observability
-
-The target design accounts for model-provider errors, database interruptions, duplicate events, and failed document processing through timeouts, bounded retries, backpressure, idempotency, and diagnosable failure states.
-
-Useful operational signals include ingestion duration, Kafka consumer lag, processing failures, retrieval latency, LLM latency, and retrieval/answer quality metrics.
-
-## Sequence Diagrams
-
-### Document Ingestion — Asynchronous
+### Request security and tenant authorization
 
 ```mermaid
 sequenceDiagram
-    actor Client
+    actor User
     participant Gateway as API Gateway
-    participant Ingestion as Ingestion Service
-    participant Store as S3-compatible Object Storage
+    participant Service as RAG Service
+    participant Registry as Tenant registry
+    participant DB as PostgreSQL with RLS
+
+    User->>Gateway: API request + bearer token
+    Gateway->>Gateway: Validate token signature and claims
+    Note over Gateway: Admin routes also require the configured platform-admin role
+    Gateway->>Service: Forward request and remove client tenant header
+    Service->>Service: Independently validate bearer token
+    Service->>Service: Read tenant_id from token and establish request context
+    Service->>Registry: Require tenant status ACTIVE
+    Registry-->>Service: Tenant is active
+    Service->>DB: Open tenant-scoped transaction
+    Note over DB: SET LOCAL app.tenant_id, so RLS limits visible rows
+    Service->>DB: Resolve member roles from token issuer + subject
+    DB-->>Service: Effective tenant roles
+    Service->>DB: Apply role and document-audience checks
+    DB-->>Service: Authorized result
+    Service-->>Gateway: API response
+    Gateway-->>User: Response
+```
+
+The gateway and service both verify the JWT. Tenant identity comes from the token rather than a caller-supplied header. Platform-admin operations use their configured token role; tenant content operations also require an active tenant and apply tenant and document-role authorization.
+
+### Document ingestion through the transactional outbox and Kafka
+
+```mermaid
+sequenceDiagram
+    actor User
+    participant Gateway as API Gateway
+    participant Service as RAG Service
     participant DB as PostgreSQL
+    participant Store as S3-compatible storage
+    participant Relay as Outbox relay
     participant Kafka
-    participant Worker as Processing Worker
+    participant Worker as Ingestion Worker
+    participant Embed as Voyage AI
 
-    Client->>Gateway: Submit document
-    Gateway->>Ingestion: Forward authorized request
-    Ingestion->>DB: Create tenant-scoped UPLOADING metadata
-    Ingestion->>Store: Store original using generated tenant/document key
-    Ingestion->>DB: Mark document STORED
-    Ingestion->>Kafka: Publish ingestion event
-    Ingestion-->>Client: Accepted + processing ID
+    User->>Gateway: Upload file + audienceRoles
+    Gateway->>Service: Authenticated upload
+    Service->>DB: Validate requested audience roles
+    DB-->>Service: Grantable roles
+    Service->>DB: Insert UPLOADING metadata and audience roles
+    Service->>Store: Save original document
+    Service->>DB: Transaction: mark STORED + insert DOCUMENT_STORED outbox event
+    Service-->>User: Accepted with document ID and status
+    Relay->>DB: Claim pending outbox event
+    DB-->>Relay: Versioned event with tenant, document, and event IDs
+    Relay->>Kafka: Publish to document-ingestion topic
+    Kafka-->>Relay: Publish acknowledged
+    Relay->>DB: Mark event published
     Kafka->>Worker: Deliver event
-    Worker->>Worker: Parse and chunk document
-    Worker->>Worker: Generate embeddings
-    Worker->>DB: Persist chunks and vectors
-    Worker->>DB: Update processing status
+    Worker->>Worker: Validate fields and atomically claim document
+    alt Processing succeeds
+        Note over Worker: Claim includes fencing token, generation, and expiring lease
+        Worker->>Store: Read original document
+        Store-->>Worker: Document bytes
+        Worker->>Worker: Bounded extraction and chunking
+        loop Configured embedding batches
+            Worker->>Embed: Embed document chunks
+            Embed-->>Worker: Vectors
+            Worker->>Worker: Validate count, dimensions, and finite values
+        end
+        Worker->>DB: Transaction: verify claim, replace chunks, mark READY, clear claim
+        DB-->>Worker: Commit
+        Worker-->>Kafka: Return successfully and commit the listener record
+    else Processing fails
+        Worker->>Worker: Classify processing exception
+        alt Transient failure and attempts remain
+            Worker->>Worker: Retry listener with exponential backoff
+            Note over Worker: Successful retry completes and commits the record
+        else Permanent failure or retries exhausted
+            Worker->>Kafka: Publish event to configured DLT
+            Kafka-->>Worker: DLT publish acknowledged
+            Worker-->>Kafka: Recovery completes and listener commits the record
+        end
+    end
 ```
 
-The upload endpoint stores the original file and metadata, then reports `STORED`. The status change
-and `DOCUMENT_STORED` outbox event commit together. A scheduled relay publishes versioned events to
-Kafka with at-least-once delivery. The separate ingestion worker consumes those events, extracts
-text, chunks it, obtains 1024D Voyage `voyage-4` embeddings (key from `VHG_EMBEDDING_API_KEY`), and writes chunks under
-tenant RLS before marking documents `READY`. Processing is idempotent because events can be
-redelivered.
+The outbox keeps the document state change and event creation in one database transaction. If publishing fails, the relay defers the event for another attempt. Worker finalization keeps the previous indexed chunks until the new set and `READY` status commit together.
 
-### RAG Query — Synchronous
+### Chat and source retrieval
 
 ```mermaid
 sequenceDiagram
-    actor Client
+    actor User
     participant Gateway as API Gateway
-    participant RAG as RAG Query Service
-    participant Embed as Embedding Model
+    participant Service as RAG Service
     participant DB as PostgreSQL + pgvector
-    participant LLM as LLM Provider
+    participant Embed as Voyage AI
+    participant LLM as Groq Chat Completions
 
-    Client->>Gateway: Submit question
-    Gateway->>RAG: Forward authenticated request
-    RAG->>Embed: Generate query embedding
-    Embed-->>RAG: Query vector
-    RAG->>DB: Tenant-scoped similarity search
-    DB-->>RAG: Relevant authorized chunks
-    RAG->>LLM: Question + retrieved context
-    LLM-->>RAG: Generated answer
-    RAG-->>Gateway: Answer + source references
-    Gateway-->>Client: Response
+    User->>Gateway: Chat question + bearer token
+    Gateway->>Service: Forward authenticated request
+    Service->>DB: Resolve caller's active tenant roles
+    DB-->>Service: Effective roles
+    Service->>LLM: Start chat turn and determine whether retrieval is needed
+    alt Direct response needs no document search
+        LLM-->>Service: Direct answer
+        Service-->>Gateway: Answer with no document sources
+    else Search is required
+        LLM-->>Service: Search query
+        Service->>Embed: Embed search query
+        Embed-->>Service: Query vector
+        Service->>DB: Tenant-, role-, and audience-filtered similarity search
+        Note over DB: RLS applies tenant scope and the query applies document audience roles
+        DB-->>Service: Ranked authorized chunks
+        Service->>Service: Select and diversify source chunks
+        Service->>LLM: Continue turn with retrieved context
+        LLM-->>Service: Grounded answer
+        Service-->>Gateway: Answer with source references
+    end
+    Gateway-->>User: Chat response
 ```
 
-The query path remains synchronous for interactive latency; asynchronous messaging is primarily used for ingestion and other background workloads.
+The query path filters by tenant and the caller's effective roles before selected chunks are sent to the language model. Responses include source document and chunk references for traceability.
 
-## Security and Governance
+## Document and answer flow
 
-- Authentication and authorization at appropriate service boundaries.
-- Server-validated tenant identity and tenant-aware access control.
-- Tenant-scoped retrieval and vector searches.
-- Secure secrets management and encrypted communication.
-- Auditability for sensitive operations.
-- Careful handling of prompt injection and untrusted document content.
+1. An authenticated user uploads a document and selects the audience roles that may access it.
+2. The service stores the original in S3-compatible storage and saves tenant-scoped metadata in PostgreSQL.
+3. The document state and ingestion event are written together; the event relay publishes to Kafka.
+4. The worker claims the document, extracts supported content, creates bounded overlapping chunks, and requests embeddings.
+5. The worker validates the embedding response and atomically replaces chunks before marking the document ready. Failed processing retains the original and the last successfully indexed chunks.
+6. On a chat request, the service resolves the caller's tenant roles, searches only authorized chunks, and returns a grounded answer with source references.
 
-## Scalability and Quality Attributes
+## Security and reliability
 
-The architecture is intended to support independent worker scaling, Kafka backlog monitoring, database and vector-index optimization, structured logs, distributed tracing, and retrieval evaluation. These qualities must be validated through tests and measurements rather than inferred from technology choices.
+- Tenant identity comes from the validated JWT `tenant_id` claim; client-supplied tenant headers are not trusted.
+- User identity for tenant membership is matched using the token issuer and subject.
+- PostgreSQL RLS is enabled for tenant-owned records. The application database role is separate from the schema-owner role used by Flyway.
+- Document audience checks apply to listing, reading, deleting, and retrieval for chat.
+- Ingestion uses atomic document claims, processing tokens and generations, expiring leases, and fenced finalization to prevent stale workers from publishing results.
+- Chunk replacement and the `READY` transition share one database transaction.
+- Event validation separates permanent malformed messages from retryable processing failures; permanent failures are routed to a dead-letter topic.
+- Input size, extracted text, chunk counts, embedding batches, provider concurrency, request rate, timeouts, retries, and circuit-breaker behavior are configurable.
+- Original document contents and extracted text are excluded from application logs.
 
-## Architectural Principles
+## Technology
 
-- **Security by design:** Tenant isolation is a system-wide invariant.
-- **Asynchronous where appropriate:** Long-running work is decoupled from client requests.
-- **Clear service boundaries:** Responsibilities and data access are explicit.
-- **Failure-aware engineering:** Dependencies can fail; recovery behavior is designed.
-- **Observable behavior:** Critical workflows are measurable and diagnosable.
-- **Evidence-driven optimization:** Performance and retrieval quality are tested.
-- **Documented trade-offs:** Decisions include rationale and consequences.
+| Area | Technology |
+|---|---|
+| Language and runtime | Java 21 |
+| Application framework | Spring Boot 4.1.1, Spring Cloud 2025.1.3 |
+| API gateway | Spring Cloud Gateway WebFlux |
+| Authentication | Spring Security OAuth2 Resource Server with JWT |
+| Messaging | Apache Kafka with a PostgreSQL transactional outbox |
+| Persistence and vector search | PostgreSQL 17, pgvector, Flyway |
+| Original document storage | S3 API via AWS SDK for Java 2.x; SeaweedFS locally |
+| Document extraction | Apache Tika |
+| Embeddings | Voyage AI `voyage-4`, 1024-dimensional vectors |
+| Answer generation | Groq Chat Completions API; configurable model |
+| Metrics | Micrometer and Prometheus registry |
+| Build | Maven multi-module project |
+
+## Local development
+
+Requirements: Java 21, Docker with Compose, and the provider credentials configured in the local environment.
+
+```powershell
+Copy-Item .env.example .env
+docker compose up -d postgres seaweedfs kafka
+.\mvnw.cmd clean verify
+```
+
+Start each application in a separate terminal:
+
+```powershell
+.\mvnw.cmd -pl rag-service spring-boot:run -Dspring-boot.run.profiles=dev
+.\mvnw.cmd -pl rag-gateway spring-boot:run
+.\mvnw.cmd -pl ingestion-worker spring-boot:run
+```
+
+The worker and chat service use Voyage embeddings by default. For Compose, set `VHG_EMBEDDING_API_KEY` and `VHG_GROQ_API_KEY` in `.env`; for Maven-launched applications, set them in the process environment. JWT verification uses the configured issuer JWKS endpoint; the `dev` service profile supports local development configuration.
+
+## Project layout
+
+```text
+rag-gateway/       Authenticated API gateway
+rag-service/       Tenant, document, authorization, chat, and retrieval APIs
+ingestion-worker/  Asynchronous Kafka document processor
+docker-compose.yml Local PostgreSQL, SeaweedFS, Kafka, and worker infrastructure
+```
+
+## Build and tests
+
+```powershell
+.\mvnw.cmd clean verify
+```
+
+The integration tests use Testcontainers and require Docker.
 
 ---
 
-**VHG Intelligence** — Engineering enterprise knowledge systems with secure multi-tenancy, distributed processing, and reliable AI retrieval.
+**VHG Intelligence** — secure, tenant-aware knowledge access with AI grounded in organizational documents.

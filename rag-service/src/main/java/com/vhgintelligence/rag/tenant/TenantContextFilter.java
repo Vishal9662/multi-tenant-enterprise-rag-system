@@ -36,6 +36,7 @@ public class TenantContextFilter extends OncePerRequestFilter {
 
     private static final String PROBLEM_BASE = "https://vhg-intelligence.dev/problems/";
     private static final String ADMIN_PATH_PREFIX = "/api/v1/admin/";
+    private static final String PROFILE_PATH = "/api/v1/me";
 
     private final ObjectMapper objectMapper;
     private final TenantRegistry tenantRegistry;
@@ -50,8 +51,8 @@ public class TenantContextFilter extends OncePerRequestFilter {
                                     FilterChain filterChain) throws ServletException, IOException {
 
         // Admin control-plane requests are authorized by a platform role, not by a tenant claim.
-        // They must still pass through the resource server before reaching here.
-        if (isAdminRequest(request)) {
+        // /me is an authenticated identity/profile probe and may be called by admins without tenant.
+        if (isAdminRequest(request) || isProfileRequest(request)) {
             filterChain.doFilter(request, response);
             return;
         }
@@ -117,11 +118,18 @@ public class TenantContextFilter extends OncePerRequestFilter {
     }
 
     private static boolean isAdminRequest(HttpServletRequest request) {
+        return requestPath(request).startsWith(ADMIN_PATH_PREFIX);
+    }
+
+    private static boolean isProfileRequest(HttpServletRequest request) {
+        return PROFILE_PATH.equals(requestPath(request));
+    }
+
+    private static String requestPath(HttpServletRequest request) {
         String contextPath = request.getContextPath();
-        String path = contextPath == null || contextPath.isEmpty()
+        return contextPath == null || contextPath.isEmpty()
                 ? request.getRequestURI()
                 : request.getRequestURI().substring(contextPath.length());
-        return path.startsWith(ADMIN_PATH_PREFIX);
     }
 
     private void writeProblem(HttpServletResponse response, HttpStatus status, String type,
