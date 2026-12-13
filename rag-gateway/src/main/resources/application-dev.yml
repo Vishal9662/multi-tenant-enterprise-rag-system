@@ -4,6 +4,10 @@ vhg:
   security:
     jwt:
       secret: ${VHG_JWT_SECRET:vhg-local-dev-secret-please-change-32bytes}
+    cors:
+      allowed-origins:
+        - ${VHG_UI_ORIGIN:http://localhost:4200}
+      allow-credentials: false
 
 logging:
   level:

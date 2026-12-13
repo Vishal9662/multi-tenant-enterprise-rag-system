@@ -30,31 +30,34 @@ public class ChatService {
     private final TenantJdbcExecutor tenantJdbcExecutor;
     private final ChatClient groqChatClient;
     private final ChatRetrievalProperties retrievalProperties;
+    private final TenantAuthorizationService authorizationService;
 
     public ChatService(QueryEmbeddingClient embeddingClient,
                        ChunkSearchRepository chunkSearchRepository,
                        TenantJdbcExecutor tenantJdbcExecutor,
                        ChatClient groqChatClient,
-                       ChatRetrievalProperties retrievalProperties) {
+                       ChatRetrievalProperties retrievalProperties,
+                       TenantAuthorizationService authorizationService) {
         this.embeddingClient = embeddingClient;
         this.chunkSearchRepository = chunkSearchRepository;
         this.tenantJdbcExecutor = tenantJdbcExecutor;
         this.groqChatClient = groqChatClient;
         this.retrievalProperties = retrievalProperties;
+        this.authorizationService = authorizationService;
     }
 
-    public ChatResponse chat(TenantId tenantId, ChatRequest request) {
+    public ChatResponse chat(TenantId tenantId, String issuer, String subject, ChatRequest request) {
         String question = request == null ? null : request.message();
         if (question == null || question.isBlank() || question.length() > MAX_QUESTION_LENGTH) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "message must contain between 1 and 4000 characters");
         }
-        log.info("Chat request accepted: tenantId={} questionCharacters={}", tenantId, question.length());
+        List<String> effectiveRoles = authorizationService.effectiveRoles(tenantId, issuer, subject);
+        log.info("Chat request accepted: tenantId={} questionCharacters={} roleCount={}", tenantId, question.length(), effectiveRoles.size());
 
         ChatClient.InitialTurn initial = groqChatClient.start(question, tenantId.toString());
         if (!initial.requiresSearch()) {
-            log.info("Chat answered without document retrieval: tenantId={} questionCharacters={}",
-                    tenantId, question.length());
+            log.info("Chat answered without document retrieval: tenantId={} questionCharacters={}", tenantId, question.length());
             return new ChatResponse(initial.directAnswer(), List.of());
         }
 
@@ -63,11 +66,11 @@ public class ChatService {
         int limit = Math.max(1, Math.min(retrievalProperties.topK(), 10));
         int candidateLimit = Math.min(Math.max(limit * 4, limit), 40);
         List<RetrievedChunk> candidates = tenantJdbcExecutor.execute(tenantId,
-                jdbc -> chunkSearchRepository.search(jdbc, tenantId.value(), vector, candidateLimit));
+                jdbc -> chunkSearchRepository.search(jdbc, tenantId.value(), vector, candidateLimit, effectiveRoles));
         List<RetrievedChunk> chunks = diversifyByDocument(candidates, limit);
-        log.info("Chat retrieval selected chunks: tenantId={} candidateCount={} selectedCount={} distinctDocumentCount={}",
+        log.info("Chat retrieval selected chunks: tenantId={} candidateCount={} selectedCount={} distinctDocumentCount={} roleCount={}",
                 tenantId, candidates.size(), chunks.size(),
-                chunks.stream().map(RetrievedChunk::documentId).distinct().count());
+                chunks.stream().map(RetrievedChunk::documentId).distinct().count(), effectiveRoles.size());
         String answer = groqChatClient.finish(initial, chunks, tenantId.toString());
         List<ChatResponse.Source> sources = chunks.stream().map(chunk ->
                 new ChatResponse.Source(chunk.documentId(), chunk.filename(), chunk.chunkIndex(),

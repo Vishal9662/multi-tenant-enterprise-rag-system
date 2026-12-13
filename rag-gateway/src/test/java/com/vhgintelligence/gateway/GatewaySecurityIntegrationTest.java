@@ -43,7 +43,10 @@ import org.springframework.test.web.reactive.server.WebTestClient;
  */
 @SpringBootTest(
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = "vhg.security.jwt.secret=" + GatewaySecurityIntegrationTest.SECRET)
+        properties = {
+                "vhg.security.jwt.secret=" + GatewaySecurityIntegrationTest.SECRET,
+                "vhg.security.cors.allowed-origins[0]=http://localhost:4200"
+        })
 class GatewaySecurityIntegrationTest {
 
     static final String SECRET = "vhg-gateway-test-secret-0123456789";
@@ -169,7 +172,20 @@ class GatewaySecurityIntegrationTest {
     }
 
     @Test
-    void stripsAClientSuppliedTenantHeader() {        client().get().uri("/api/v1/rag/chat")
+    void allowsBrowserPreflightForConfiguredOrigin() {
+        client().options().uri("/api/v1/rag/documents")
+                .header("Origin", "http://localhost:4200")
+                .header("Access-Control-Request-Method", "POST")
+                .header("Access-Control-Request-Headers", "authorization,content-type")
+                .exchange()
+                .expectStatus().isOk()
+                .expectHeader().valueEquals("Access-Control-Allow-Origin", "http://localhost:4200")
+                .expectHeader().valueEquals("Access-Control-Allow-Methods", "GET,POST,PUT,PATCH,DELETE,OPTIONS");
+    }
+
+    @Test
+    void stripsAClientSuppliedTenantHeader() {
+        client().get().uri("/api/v1/rag/chat")
                 .header("Authorization", "Bearer " + token(Instant.now().plusSeconds(300)))
                 .header("X-Tenant-Id", "00000000-0000-0000-0000-000000000000")
                 .exchange()

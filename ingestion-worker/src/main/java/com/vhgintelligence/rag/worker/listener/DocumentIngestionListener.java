@@ -23,17 +23,45 @@ public class DocumentIngestionListener {
 
     @KafkaListener(topics = "${vhg.ingestion.topic}")
     public void onMessage(String payload) {
+        DocumentStoredEvent event;
         try {
-            DocumentStoredEvent event = jsonMapper.readValue(payload, DocumentStoredEvent.class);
-            if (event.version() != 1 || !"DOCUMENT_STORED".equals(event.eventType())) {
-                throw new IllegalArgumentException("Unsupported ingestion event version or type");
-            }
-            log.info("Ingestion event received: tenantId={} documentId={} eventId={} version={}",
-                    event.tenantId(), event.documentId(), event.eventId(), event.version());
-            processor.process(event);
-        } catch (JacksonException | IllegalArgumentException ex) {
-            log.error("Invalid document ingestion event; record cannot be processed", ex);
-            throw ex;
+            event = jsonMapper.readValue(payload, DocumentStoredEvent.class);
+        } catch (JacksonException ex) {
+            log.error("Invalid document ingestion event JSON; routing as permanent failure", ex);
+            throw new InvalidIngestionEventException("Event payload is not valid JSON", ex);
         }
+        validate(event);
+        log.info("Ingestion event received: tenantId={} documentId={} eventId={} version={}",
+                event.tenantId(), event.documentId(), event.eventId(), event.version());
+        processor.process(event);
+    }
+
+    private void validate(DocumentStoredEvent event) {
+        if (event == null) {
+            throw invalid("Event body is required");
+        }
+        if (event.tenantId() == null) {
+            throw invalid("Tenant ID is required");
+        }
+        if (event.documentId() == null) {
+            throw invalid("Document ID is required");
+        }
+        if (event.eventId() == null) {
+            throw invalid("Event ID is required");
+        }
+        if (event.version() != 1) {
+            throw invalid("Unsupported ingestion event version");
+        }
+        if (event.eventType() == null || event.eventType().isBlank()) {
+            throw invalid("Event type is required");
+        }
+        if (!"DOCUMENT_STORED".equals(event.eventType())) {
+            throw invalid("Unsupported ingestion event type");
+        }
+    }
+
+    private InvalidIngestionEventException invalid(String reason) {
+        log.error("Invalid document ingestion event: reason={}", reason);
+        return new InvalidIngestionEventException(reason);
     }
 }

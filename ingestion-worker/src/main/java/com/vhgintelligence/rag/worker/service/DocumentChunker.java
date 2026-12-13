@@ -21,6 +21,13 @@ public class DocumentChunker {
     }
 
     public List<String> split(String source) {
+        return split(source, Integer.MAX_VALUE);
+    }
+
+    public List<String> split(String source, int maxChunks) {
+        if (maxChunks < 1) {
+            throw new IllegalArgumentException("Maximum chunk count must be positive");
+        }
         String text = source == null ? "" : source.replaceAll("\\s+", " ").trim();
         if (text.isEmpty()) {
             return List.of();
@@ -38,6 +45,11 @@ public class DocumentChunker {
             }
             String chunk = text.substring(start, end).trim();
             if (!chunk.isEmpty()) {
+                if (chunks.size() >= maxChunks) {
+                    throw new PermanentIngestionFailureException(
+                            IngestionFailureCode.EXTRACTION_LIMIT_EXCEEDED,
+                            "Document exceeds the configured chunk count limit");
+                }
                 chunks.add(chunk);
             }
             if (end == text.length()) {

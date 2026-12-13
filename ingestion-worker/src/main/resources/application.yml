@@ -15,6 +15,7 @@ spring:
       value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
     listener:
       ack-mode: record
+      concurrency: ${VHG_KAFKA_INGESTION_CONCURRENCY:3}
 
 vhg:
   storage:
@@ -30,12 +31,39 @@ vhg:
     # Supplied by the environment/.env only; never commit a real key.
     api-key: ${VHG_EMBEDDING_API_KEY:}
     model: ${VHG_EMBEDDING_MODEL:voyage-4}
+    version: ${VHG_EMBEDDING_VERSION:1}
     dimensions: ${VHG_EMBEDDING_DIMENSIONS:1024}
     input-type: ${VHG_EMBEDDING_INPUT_TYPE:document}
+    batch-size: ${VHG_EMBEDDING_BATCH_SIZE:16}
+    max-batch-characters: ${VHG_EMBEDDING_MAX_BATCH_CHARACTERS:40000}
+    max-concurrent-requests: ${VHG_EMBEDDING_MAX_CONCURRENT_REQUESTS:3}
+    max-requests-per-second: ${VHG_EMBEDDING_MAX_REQUESTS_PER_SECOND:3.0}
+    max-attempts: ${VHG_EMBEDDING_MAX_ATTEMPTS:4}
+    circuit-breaker-failure-threshold: ${VHG_EMBEDDING_CIRCUIT_FAILURE_THRESHOLD:5}
+    circuit-breaker-open-millis: ${VHG_EMBEDDING_CIRCUIT_OPEN_MILLIS:30000}
+    request-timeout-millis: ${VHG_EMBEDDING_REQUEST_TIMEOUT_MILLIS:60000}
   ingestion:
     topic: ${VHG_INGESTION_TOPIC:document-ingestion-v1}
     chunk-size-characters: ${VHG_INGESTION_CHUNK_SIZE:2500}
     chunk-overlap-characters: ${VHG_INGESTION_CHUNK_OVERLAP:250}
+    processing-lease-seconds: ${VHG_INGESTION_PROCESSING_LEASE_SECONDS:900}
+    # Match source topic partitions so failed records retain their partition ordering.
+    dlt-partitions: ${VHG_INGESTION_DLT_PARTITIONS:3}
+    dlt-replicas: ${VHG_INGESTION_DLT_REPLICAS:1}
+    limits:
+      max-file-size-bytes: ${VHG_INGESTION_MAX_FILE_SIZE_BYTES:52428800}
+      max-extracted-characters: ${VHG_INGESTION_MAX_EXTRACTED_CHARACTERS:5000000}
+      max-chunks-per-document: ${VHG_INGESTION_MAX_CHUNKS:1000}
+      parser-timeout-millis: ${VHG_INGESTION_PARSER_TIMEOUT_MILLIS:120000}
+      supported-content-types:
+        - application/pdf
+        - text/plain
+        - text/markdown
+        - text/csv
+        - application/msword
+        - application/vnd.openxmlformats-officedocument.wordprocessingml.document
+        - application/vnd.openxmlformats-officedocument.presentationml.presentation
+        - application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
 
 logging:
   level:
@@ -43,3 +71,9 @@ logging:
 
 server:
   port: 8181
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus

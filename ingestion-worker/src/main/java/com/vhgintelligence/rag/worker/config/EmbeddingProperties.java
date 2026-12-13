@@ -12,6 +12,24 @@ public record EmbeddingProperties(
         String baseUrl,
         String apiKey,
         String model,
+        String version,
         int dimensions,
-        String inputType) {
+        String inputType,
+        int batchSize,
+        int maxBatchCharacters,
+        int maxConcurrentRequests,
+        double maxRequestsPerSecond,
+        int maxAttempts,
+        int circuitBreakerFailureThreshold,
+        long circuitBreakerOpenMillis,
+        long requestTimeoutMillis) {
+
+    public EmbeddingProperties {
+        if (dimensions < 1 || batchSize < 1 || maxBatchCharacters < 1 || maxConcurrentRequests < 1
+                || maxRequestsPerSecond <= 0 || maxAttempts < 1
+                || circuitBreakerFailureThreshold < 1 || circuitBreakerOpenMillis < 1
+                || requestTimeoutMillis < 1) {
+            throw new IllegalArgumentException("Embedding resilience settings must be positive");
+        }
+    }
 }
