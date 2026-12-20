@@ -46,13 +46,13 @@ public class ChatService {
         this.authorizationService = authorizationService;
     }
 
-    public ChatResponse chat(TenantId tenantId, String issuer, String subject, ChatRequest request) {
+    public ChatResponse chat(TenantId tenantId, String issuer, String subject, List<String> tokenTenantRoles, ChatRequest request) {
         String question = request == null ? null : request.message();
         if (question == null || question.isBlank() || question.length() > MAX_QUESTION_LENGTH) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "message must contain between 1 and 4000 characters");
         }
-        List<String> effectiveRoles = authorizationService.effectiveRoles(tenantId, issuer, subject);
+        List<String> effectiveRoles = authorizationService.effectiveRoles(tenantId, issuer, subject, tokenTenantRoles);
         log.info("Chat request accepted: tenantId={} questionCharacters={} roleCount={}", tenantId, question.length(), effectiveRoles.size());
 
         ChatClient.InitialTurn initial = groqChatClient.start(question, tenantId.toString());
@@ -111,6 +111,6 @@ public class ChatService {
 
     private String excerpt(String content) {
         return content.length() <= MAX_EXCERPT_LENGTH
-                ? content : content.substring(0, MAX_EXCERPT_LENGTH) + "…";
+                ? content : content.substring(0, MAX_EXCERPT_LENGTH) + "â€¦";
     }
 }

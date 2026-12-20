@@ -57,7 +57,7 @@ public class DocumentService {
         this.authorizationRepository = authorizationRepository;
     }
 
-    public IngestionResponse upload(TenantId tenantId, String issuer, String subject, String actor,
+    public IngestionResponse upload(TenantId tenantId, String issuer, String subject, List<String> tokenTenantRoles, String actor,
                                     MultipartFile file, List<String> audienceRoles) {
         if (file == null || file.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A non-empty file is required");
@@ -66,7 +66,7 @@ public class DocumentService {
         if (filename == null || filename.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A filename is required");
         }
-        List<TenantRoleRecord> grantRoles = authorizationService.resolveGrantableRoles(tenantId, issuer, subject, audienceRoles);
+        List<TenantRoleRecord> grantRoles = authorizationService.resolveGrantableRoles(tenantId, issuer, subject, audienceRoles, tokenTenantRoles);
 
         byte[] content = readContent(file);
         String contentSha256 = sha256(content);
@@ -146,8 +146,8 @@ public class DocumentService {
         return new IngestionResponse(documentId, filename, file.getSize(), DocumentStatus.STORED.name());
     }
 
-    public List<DocumentDetailsResponse> listDocuments(TenantId tenantId, String issuer, String subject) {
-        List<String> roles = authorizationService.effectiveRoles(tenantId, issuer, subject);
+    public List<DocumentDetailsResponse> listDocuments(TenantId tenantId, String issuer, String subject, List<String> tokenTenantRoles) {
+        List<String> roles = authorizationService.effectiveRoles(tenantId, issuer, subject, tokenTenantRoles);
         List<DocumentDetailsResponse> documents = tenantJdbcExecutor.execute(tenantId,
                 jdbc -> documentRepository.findAllForUser(jdbc, tenantId.value(), roles).stream()
                         .map(this::details)
@@ -156,8 +156,8 @@ public class DocumentService {
         return documents;
     }
 
-    public DocumentDetailsResponse get(TenantId tenantId, String issuer, String subject, UUID documentId) {
-        List<String> roles = authorizationService.effectiveRoles(tenantId, issuer, subject);
+    public DocumentDetailsResponse get(TenantId tenantId, String issuer, String subject, List<String> tokenTenantRoles, UUID documentId) {
+        List<String> roles = authorizationService.effectiveRoles(tenantId, issuer, subject, tokenTenantRoles);
         DocumentRecord document = tenantJdbcExecutor.execute(tenantId,
                 jdbc -> documentRepository.findByIdForUser(jdbc, tenantId.value(), documentId, roles)
                         .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Document not found")));
@@ -165,8 +165,8 @@ public class DocumentService {
         return details(document);
     }
 
-    public IngestionResponse delete(TenantId tenantId, String issuer, String subject, UUID documentId) {
-        List<String> roles = authorizationService.effectiveRoles(tenantId, issuer, subject);
+    public IngestionResponse delete(TenantId tenantId, String issuer, String subject, List<String> tokenTenantRoles, UUID documentId) {
+        List<String> roles = authorizationService.effectiveRoles(tenantId, issuer, subject, tokenTenantRoles);
         DocumentRecord document = tenantJdbcExecutor.execute(tenantId,
                 jdbc -> documentRepository.findByIdForUser(jdbc, tenantId.value(), documentId, roles)
                         .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Document not found")));

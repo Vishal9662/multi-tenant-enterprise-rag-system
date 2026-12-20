@@ -1,0 +1,50 @@
+<main class="overview-content">
+  @if (user(); as currentUser) {
+    <p class="eyebrow">VHG INTELLIGENCE</p>
+    <h1>Welcome, {{ currentUser.displayName.split(' ')[0] }}.</h1>
+    <p class="overview-intro">Your organization’s knowledge is ready to explore.</p>
+
+    <div class="feature-grid">
+      <a class="feature-card documents-card" routerLink="/documents">
+        <span class="feature-icon" aria-hidden="true">▤</span>
+        <span class="eyebrow">KNOWLEDGE BASE</span>
+        <h2 class="feature-title">Documents</h2>
+        <span class="feature-copy">Manage trusted sources and see their processing status.</span>
+        <span class="feature-link">Open documents <span aria-hidden="true">→</span></span>
+      </a>
+      <article class="feature-card chat-card" aria-label="Chat coming soon">
+        <span class="feature-icon" aria-hidden="true">✳</span>
+        <span class="eyebrow">ASK YOUR KNOWLEDGE</span>
+        <h2 class="feature-title">Chat</h2>
+        <span class="feature-copy">Get clear answers with citations back to the original source.</span>
+        <span class="feature-link muted-link">Coming soon</span>
+      </article>
+    </div>
+
+    <section class="access-section" aria-labelledby="access-heading">
+      <div class="section-heading">
+        <div>
+          <p class="eyebrow">ACCOUNT</p>
+          <h2 id="access-heading">Your access</h2>
+        </div>
+        <span class="access-count">{{ currentUser.memberships.length }} {{ currentUser.memberships.length === 1 ? 'membership' : 'memberships' }}</span>
+      </div>
+      @if (currentUser.memberships.length > 0) {
+        <div class="membership-list">
+          @for (membership of currentUser.memberships; track membership.membershipId) {
+            <div class="membership-row">
+              <span class="tenant-avatar" aria-hidden="true">{{ membership.tenantId.slice(0, 1).toUpperCase() }}</span>
+              <div class="membership-info">
+                <strong>Organization</strong>
+                <span>{{ membership.tenantId }}</span>
+              </div>
+              <span class="status-badge" [class.inactive]="membership.status !== 'ACTIVE'">{{ membership.status }}</span>
+            </div>
+          }
+        </div>
+      } @else {
+        <p class="empty-membership">No organization access is linked to this account yet.</p>
+      }
+    </section>
+  }
+</main>

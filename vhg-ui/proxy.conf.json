@@ -1,0 +1,8 @@
+{
+  "/api": { "target": "http://localhost:8080", "secure": false },
+  "/bff": { "target": "http://localhost:8080", "secure": false },
+  "/oauth2": { "target": "http://localhost:8080", "secure": false },
+  "/login": { "target": "http://localhost:8080", "secure": false },
+  "/.well-known": { "target": "http://localhost:8080", "secure": false },
+  "/userinfo": { "target": "http://localhost:8080", "secure": false }
+}

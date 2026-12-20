@@ -48,6 +48,9 @@ vhg:
       jwk-set-uri: ${VHG_JWT_JWK_SET_URI:}
       # Development-only HS256 secret. Empty by default so a missing trust anchor fails fast.
       secret: ${VHG_JWT_SECRET:}
+      # Required for token validation. Dev profile supplies local defaults; deployments use env.
+      issuer: ${VHG_JWT_ISSUER:}
+      audience: ${VHG_JWT_AUDIENCE:}
     admin:
       # Platform-admin role used by tenant lifecycle APIs. A dotted path supports nested claims
       # such as Keycloak's realm_access.roles. Missing or malformed values deny by default.

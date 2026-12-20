@@ -1,0 +1,43 @@
+# Local development only. Matches docker/postgres/init/02-auth-role.sh defaults.
+# Provide VHG_AUTH_SIGNING_KEY (base64 PKCS#8 RSA private key) via env/.env; do not commit keys.
+spring:
+  datasource:
+    url: ${VHG_AUTH_DB_URL:jdbc:postgresql://localhost:5432/vhg?currentSchema=auth}
+    username: ${VHG_AUTH_DB_USER:vhg_auth}
+    password: ${VHG_AUTH_DB_PASSWORD:vhg-local-auth-password}
+    hikari:
+      connection-init-sql: SET search_path TO auth
+  flyway:
+    user: ${VHG_AUTH_DB_OWNER:vhg_auth_owner}
+    password: ${VHG_AUTH_DB_OWNER_PASSWORD:vhg-local-auth-owner-password}
+  # Mailpit is the default local sink; env overrides allow a real SMTP provider in any profile.
+  mail:
+    host: ${VHG_SMTP_HOST:localhost}
+    port: ${VHG_SMTP_PORT:1025}
+    username: ${VHG_SMTP_USERNAME:}
+    password: ${VHG_SMTP_PASSWORD:}
+    properties:
+      mail:
+        smtp:
+          auth: ${VHG_SMTP_AUTH:false}
+          starttls:
+            enable: ${VHG_SMTP_STARTTLS_ENABLE:false}
+            required: ${VHG_SMTP_STARTTLS_REQUIRED:false}
+          ssl:
+            enable: ${VHG_SMTP_SSL_ENABLE:false}
+
+vhg:
+  auth:
+    issuer: ${VHG_AUTH_ISSUER:http://localhost:8083}
+    signing-key: ${VHG_AUTH_SIGNING_KEY:MIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQCyU3g+sdpLreBTkDaCSLu5ScXdQnI1fPIqJ2kGBwL+Q7sXbR/HDg9qXJeFylukGadb7E1hw7ciiSqW318aF9r6Gu71IvsOw3ijPLkomszO1Q2PnkRZM5+nWPbfIMZnnOBELsM7usQTtBZQVKEn89CUXfW9nNdbmFnscxnar8Am9Qw3aEl16oss+CXA03Qs5pTq6Xh1eBIKMt+hy6+56oJuNwGWe4VIzhjIoaAGMPVm0hRugICqOTuopp/E1ppG+LhN3HTEiMuzysCwqpPALQ9epJayEgBAZMoJpX4Qg8e+fIoNe5DsIRWNlIvqSyiui4+38QVjhnU/00VQb4MR8dqzAgMBAAECggEAQWzPXo0pDoAGIBJ2dTlTKmlPH1zsAwTK4j1gUlZLOldGMpOWR5U4gajj7LGwCpZg6SBayaYhMBoMFptwTGX5MK6mAikp3CJKRfWW5zdYMgBHv+vsnp+KkT7aIEXplQUg4NMZTPY6TxJQ53sNP1e8LFsGuGDtQE02nMIj97BoesHrO+qalkGuwTmAX5rZZ1L8KdFwx0mPW7hk6V/uu8uQZCDzc21UlsiqQtL21iIFXPvaE11UAHoanezSlNDq5OH+dlAPPWrd96A5iQhUb9UcOguBjfT4dAqkA4aUsMfQGyrN9fSVGOHB33mrZYx2X/QrebGheYqyVe0ajRWz9/HQ4QKBgQDQd0f7P/e7v4dVTXkJ4eR2YrGMpM/FaI/uJOSrrMGW8zq2YAUgP76KDhY5QsTs1Zn0UI/3WzUy8GQxaqQqqiFpZLlOnzu6nGtJC62AL2XF9xyIefH2NDiVXQ6UMntnCfXFzi4b8Kq8cLBZoylG4I5TxTJnyQvG85uG0ktwhEDk4QKBgQDa/NeOFqTGBEBsRcV1lQxVyq+jtNKf6J3qo5muREabWCJuJCsGYLAFrnwH508ZuYgSlRh+5eXE6MBmbJmpOFBgRyOGwvAzPyiPOCg6juS5kBPq9lvcJgW84kPVUfpLBzuSQddl4UcZgs8CqDvbJVjEPFMJjP+WdTxVSzVpEZ6eEwKBgCo7kBShj/G0SpmIeXX8Eom9UtT4arNGjKolRUJWXF3VZtadu0wePd7AHdZ55WVJnMf3LkNhcfSg6NtuDFYsY1pzsmrwLWyP1dhVik/GymqBtoEbm15SlAgGczaox4FHbkgljgfRCPXmKoPuXyVhxtPHxn9qJn2myqJUpj3kPTVhAoGBAJPioCcif5ACGweDbr/jMftV75scaAj5bHuilAwtq4kI0eeToUKjVPvhQ32K5c43jv8NlQdNdgeuLxB8UqEGmLEMGZ/OUawqANgHUpOJIEl4VRsd2BcpzkIqgyiyPdchQUeaEz6IDh3aSrY+qn1qETIkkucmQwx2i5IGQkF8VqPlAoGBAMBe5lzG8UWQB+kpL2teg1mb6IhMyTFaiug98PmG0K4dvIREOwURrTpAa+9TDMLaBsYXGlWA3TqV3yH/tj+wTMmOQDb8sQ8ce7TN3xFSpSN82mTEl9n/ne5jPmtC3VlrOu4wFXbKA/TtDa9Npi6oidCL6/8Amjj5ZI5eERY7BSRA}
+    signing-key-id: ${VHG_AUTH_SIGNING_KEY_ID:vhg-auth-local-1}
+    client-id: ${VHG_AUTH_CLIENT_ID:vhg-ui}
+    client-secret: ${VHG_AUTH_CLIENT_SECRET:vhg-local-client-secret-change-me}
+    redirect-uris: ${VHG_AUTH_REDIRECT_URIS:http://localhost:8080/login/oauth2/code/vhg}
+    invitation:
+      from: ${VHG_INVITATION_MAIL_FROM:invites@vhg.local}
+      ttl: ${VHG_INVITATION_TTL:48h}
+
+logging:
+  level:
+    com.vhgintelligence: DEBUG

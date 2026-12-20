@@ -37,14 +37,23 @@ public class TenantAuthorizationService {
     }
 
     public List<TenantRoleResponse> listRoles(TenantId tenantId, String issuer, String subject) {
-        requireTenantAdmin(tenantId, issuer, subject);
+        return listRoles(tenantId, issuer, subject, null);
+    }
+
+    public List<TenantRoleResponse> listRoles(TenantId tenantId, String issuer, String subject, List<String> tokenTenantRoles) {
+        requireTenantAdmin(tenantId, issuer, subject, tokenTenantRoles);
         return tenantJdbc.execute(tenantId, jdbc -> repository.listRoles(jdbc).stream()
                 .map(TenantRoleResponse::from).toList());
     }
 
     public TenantRoleResponse createRole(TenantId tenantId, String issuer, String subject,
                                          CreateTenantRoleRequest request, String actor) {
-        requireTenantAdmin(tenantId, issuer, subject);
+        return createRole(tenantId, issuer, subject, null, request, actor);
+    }
+
+    public TenantRoleResponse createRole(TenantId tenantId, String issuer, String subject, List<String> tokenTenantRoles,
+                                         CreateTenantRoleRequest request, String actor) {
+        requireTenantAdmin(tenantId, issuer, subject, tokenTenantRoles);
         String name = normalizeRoleName(request.name());
         TenantRoleRecord record = new TenantRoleRecord(UUID.randomUUID(), tenantId.value(), name,
                 blankToNull(request.description()), Instant.now(), Instant.now());
@@ -59,7 +68,11 @@ public class TenantAuthorizationService {
     }
 
     public List<TenantMemberResponse> listMembers(TenantId tenantId, String issuer, String subject) {
-        requireTenantAdmin(tenantId, issuer, subject);
+        return listMembers(tenantId, issuer, subject, null);
+    }
+
+    public List<TenantMemberResponse> listMembers(TenantId tenantId, String issuer, String subject, List<String> tokenTenantRoles) {
+        requireTenantAdmin(tenantId, issuer, subject, tokenTenantRoles);
         return tenantJdbc.execute(tenantId, jdbc -> repository.listMembers(jdbc).stream()
                 .map(m -> TenantMemberResponse.from(m, repository.findRoleNamesForMember(jdbc, m.id())))
                 .toList());
@@ -67,7 +80,12 @@ public class TenantAuthorizationService {
 
     public TenantMemberResponse inviteMember(TenantId tenantId, String issuer, String subject,
                                              InviteTenantMemberRequest request, String actor) {
-        requireTenantAdmin(tenantId, issuer, subject);
+        return inviteMember(tenantId, issuer, subject, null, request, actor);
+    }
+
+    public TenantMemberResponse inviteMember(TenantId tenantId, String issuer, String subject, List<String> tokenTenantRoles,
+                                             InviteTenantMemberRequest request, String actor) {
+        requireTenantAdmin(tenantId, issuer, subject, tokenTenantRoles);
         List<String> roleNames = normalizeRoleNames(request.roles());
         TenantMemberRecord member = new TenantMemberRecord(UUID.randomUUID(), tenantId.value(),
                 request.issuer().trim(), request.subject().trim(), blankToNull(request.email()),
@@ -88,11 +106,34 @@ public class TenantAuthorizationService {
     }
 
     public List<String> effectiveRoles(TenantId tenantId, String issuer, String subject) {
+        return effectiveRoles(tenantId, issuer, subject, null);
+    }
+
+    /**
+     * Prefer VHG-issued tenant_roles claim (auth-service). Fall back to legacy DB lookup by
+     * issuer+subject only when the claim is absent (transition compatibility).
+     */
+    public List<String> effectiveRoles(TenantId tenantId, String issuer, String subject, List<String> tokenTenantRoles) {
+        if (tokenTenantRoles != null) {
+            Set<String> normalized = new LinkedHashSet<>();
+            for (String role : tokenTenantRoles) {
+                if (role != null && !role.isBlank()) {
+                    normalized.add(role.trim().toUpperCase(Locale.ROOT));
+                }
+            }
+            log.debug("Effective roles resolved from token claim: tenantId={} roleCount={}", tenantId, normalized.size());
+            return List.copyOf(normalized);
+        }
+        log.debug("Effective roles claim missing; falling back to DB membership lookup: tenantId={}", tenantId);
         return tenantJdbc.execute(tenantId, jdbc -> repository.findEffectiveRoleNames(jdbc, issuer, subject));
     }
 
     public void requireTenantAdmin(TenantId tenantId, String issuer, String subject) {
-        List<String> roles = effectiveRoles(tenantId, issuer, subject);
+        requireTenantAdmin(tenantId, issuer, subject, null);
+    }
+
+    public void requireTenantAdmin(TenantId tenantId, String issuer, String subject, List<String> tokenTenantRoles) {
+        List<String> roles = effectiveRoles(tenantId, issuer, subject, tokenTenantRoles);
         if (!roles.contains(TENANT_ADMIN_ROLE)) {
             log.warn("Tenant admin access denied: tenantId={} subjectPresent={} issuerPresent={}",
                     tenantId, subject != null, issuer != null);
@@ -102,18 +143,23 @@ public class TenantAuthorizationService {
 
     public List<TenantRoleRecord> resolveGrantableRoles(TenantId tenantId, String issuer, String subject,
                                                         List<String> requestedRoles) {
+        return resolveGrantableRoles(tenantId, issuer, subject, requestedRoles, null);
+    }
+
+    public List<TenantRoleRecord> resolveGrantableRoles(TenantId tenantId, String issuer, String subject,
+                                                        List<String> requestedRoles, List<String> tokenTenantRoles) {
         List<String> roleNames = normalizeRoleNames(requestedRoles);
+        List<String> effective = effectiveRoles(tenantId, issuer, subject, tokenTenantRoles);
+        if (effective.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "No active tenant membership");
+        }
+        for (String role : roleNames) {
+            if (!effective.contains(role)) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                        "Cannot grant role not held by caller: " + role);
+            }
+        }
         return tenantJdbc.execute(tenantId, jdbc -> {
-            List<String> effective = repository.findEffectiveRoleNames(jdbc, issuer, subject);
-            if (effective.isEmpty()) {
-                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "No active tenant membership");
-            }
-            for (String role : roleNames) {
-                if (!effective.contains(role)) {
-                    throw new ResponseStatusException(HttpStatus.FORBIDDEN,
-                            "Cannot grant role not held by caller: " + role);
-                }
-            }
             List<TenantRoleRecord> roles = repository.findRolesByNames(jdbc, roleNames);
             ensureAllRolesFound(roleNames, roles);
             return roles;

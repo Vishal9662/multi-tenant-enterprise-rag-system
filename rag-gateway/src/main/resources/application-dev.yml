@@ -1,13 +1,22 @@
 # Local development only. This value is not a credential: it lets a developer run the edge
 # without an identity provider. Never enable the dev profile in a deployed environment.
 vhg:
+  bff:
+    issuer: ${VHG_AUTH_ISSUER:http://localhost:8083}
+    client-id: ${VHG_AUTH_CLIENT_ID:vhg-ui}
+    client-secret: ${VHG_AUTH_CLIENT_SECRET:vhg-local-client-secret-change-me}
+    redirect-uri: ${VHG_BFF_REDIRECT_URI:http://localhost:8080/login/oauth2/code/vhg}
+    secure-cookie: ${VHG_BFF_SECURE_COOKIE:false}
+    ui-base-url: ${VHG_UI_ORIGIN:http://localhost:4200}
   security:
     jwt:
       secret: ${VHG_JWT_SECRET:vhg-local-dev-secret-please-change-32bytes}
+      issuer: ${VHG_JWT_ISSUER:vhg-intelligence-dev}
+      audience: ${VHG_JWT_AUDIENCE:vhg-intelligence-api}
     cors:
       allowed-origins:
         - ${VHG_UI_ORIGIN:http://localhost:4200}
-      allow-credentials: false
+      allow-credentials: true
 
 logging:
   level:

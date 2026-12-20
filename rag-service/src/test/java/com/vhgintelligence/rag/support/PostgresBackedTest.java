@@ -69,6 +69,9 @@ public abstract class PostgresBackedTest {
         registry.add("spring.flyway.url", POSTGRES::getJdbcUrl);
         registry.add("spring.flyway.user", () -> OWNER);
         registry.add("spring.flyway.password", () -> OWNER_PASSWORD);
+        // JWT validation is fail-closed outside dev; tests issue HS256 tokens with these values.
+        registry.add("vhg.security.jwt.issuer", () -> "https://issuer.test");
+        registry.add("vhg.security.jwt.audience", () -> "vhg-intelligence-api");
     }
 
     /**

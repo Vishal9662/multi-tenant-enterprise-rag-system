@@ -12,6 +12,8 @@ vhg:
   security:
     jwt:
       secret: ${VHG_JWT_SECRET:vhg-local-dev-secret-please-change-32bytes}
+      issuer: ${VHG_JWT_ISSUER:vhg-intelligence-dev}
+      audience: ${VHG_JWT_AUDIENCE:vhg-intelligence-api}
   ingestion:
     outbox:
       enabled: ${VHG_OUTBOX_PUBLISHER_ENABLED:true}

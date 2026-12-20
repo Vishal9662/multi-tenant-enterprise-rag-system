@@ -25,6 +25,6 @@ public class ChatController {
     public ChatResponse chat(@RequestBody ChatRequest request, @AuthenticationPrincipal Jwt jwt) {
         Object iss = jwt.getClaims().get("iss");
         String issuer = iss == null ? "" : iss.toString();
-        return chatService.chat(TenantContext.require(), issuer, jwt.getSubject(), request);
+        return chatService.chat(TenantContext.require(), issuer, jwt.getSubject(), jwt.getClaimAsStringList("tenant_roles"), request);
     }
 }

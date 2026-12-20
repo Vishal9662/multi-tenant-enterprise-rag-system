@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in · VHG Intelligence</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #f6f7f9; margin: 0; padding: 2rem; color: #1f2937; }
+    .card { max-width: 24rem; margin: 4rem auto; background: white; padding: 2rem; border-radius: 12px;
+            box-shadow: 0 8px 24px rgba(0,0,0,.08); }
+    h1 { font-size: 1.4rem; margin-top: 0; }
+    label { display: block; font-weight: 600; margin-top: 1rem; }
+    input[type=email], input[type=password] { width: 100%; padding: .6rem; box-sizing: border-box; margin-top: .35rem; }
+    button { margin-top: 1.25rem; width: 100%; padding: .7rem; background: #4f46e5; color: white;
+             border: 0; border-radius: 6px; font-weight: 600; cursor: pointer; }
+    .error { color: #b91c1c; margin: 0 0 1rem; }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <h1>Sign in</h1>
+    <p class="error" th:if="${loginFailed}">Email or password was incorrect. Please try again.</p>
+    <form method="post" action="/login">
+      <input type="hidden" th:name="${csrfParameter}" th:value="${csrfToken}">
+      <label for="username">Email</label>
+      <input id="username" name="username" type="email" autocomplete="username" required autofocus>
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" required>
+      <button type="submit">Sign in</button>
+    </form>
+  </main>
+</body>
+</html>

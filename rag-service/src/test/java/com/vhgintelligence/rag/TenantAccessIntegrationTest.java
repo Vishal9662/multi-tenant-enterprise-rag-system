@@ -132,6 +132,8 @@ class TenantAccessIntegrationTest extends PostgresBackedTest {
 
     private static String token(String tenantClaim, Instant expiresAt) {
         JwtClaimsSet.Builder claims = JwtClaimsSet.builder()
+                .issuer("https://issuer.test")
+                .audience(java.util.List.of("vhg-intelligence-api"))
                 .subject("user-1")
                 .issuedAt(Instant.now().minusSeconds(600))
                 .expiresAt(expiresAt);

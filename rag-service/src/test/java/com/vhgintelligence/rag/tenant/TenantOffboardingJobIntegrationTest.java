@@ -23,6 +23,8 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
  */
 @SpringBootTest(properties = {
         "vhg.security.jwt.secret=vhg-offboarding-job-test-secret-0123456789",
+        "vhg.security.jwt.issuer=https://issuer.test",
+        "vhg.security.jwt.audience=vhg-intelligence-api",
         "vhg.tenant.offboarding.enabled=false"})
 class TenantOffboardingJobIntegrationTest extends PostgresBackedTest {
 

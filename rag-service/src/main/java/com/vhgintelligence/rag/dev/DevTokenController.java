@@ -1,11 +1,14 @@
 package com.vhgintelligence.rag.dev;
 
+import com.vhgintelligence.rag.config.JwtProperties;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Profile;
+import org.springframework.util.StringUtils;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.JwsHeader;
 import org.springframework.security.oauth2.jwt.JwtClaimsSet;
@@ -30,24 +33,29 @@ import org.springframework.web.bind.annotation.RestController;
 public class DevTokenController {
 
     private static final Duration TOKEN_TTL = Duration.ofMinutes(720);
-    private static final String ISSUER = "vhg-intelligence-dev";
 
     private static final Logger log = LoggerFactory.getLogger(DevTokenController.class);
 
     private final JwtEncoder jwtEncoder;
+    private final JwtProperties properties;
 
-    public DevTokenController(JwtEncoder jwtEncoder) {
+    public DevTokenController(JwtEncoder jwtEncoder, JwtProperties properties) {
         this.jwtEncoder = jwtEncoder;
+        this.properties = properties;
     }
 
     @GetMapping("/token")
     public DevTokenResponse token(@RequestParam UUID tenant,
                                   @RequestParam(defaultValue = "dev-user") String subject) {
+        if (!StringUtils.hasText(properties.issuer()) || !StringUtils.hasText(properties.audience())) {
+            throw new IllegalStateException("Dev tokens require configured JWT issuer and audience");
+        }
         Instant issuedAt = Instant.now();
         Instant expiresAt = issuedAt.plus(TOKEN_TTL);
 
         JwtClaimsSet claims = JwtClaimsSet.builder()
-                .issuer(ISSUER)
+                .issuer(properties.issuer())
+                .audience(List.of(properties.audience()))
                 .subject(subject)
                 .issuedAt(issuedAt)
                 .expiresAt(expiresAt)

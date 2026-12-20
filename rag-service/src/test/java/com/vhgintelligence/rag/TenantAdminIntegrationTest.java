@@ -309,6 +309,8 @@ class TenantAdminIntegrationTest extends PostgresBackedTest {
 
     private static String token(String tenantClaim, List<String> roles) {
         JwtClaimsSet.Builder claims = JwtClaimsSet.builder()
+                .issuer("https://issuer.test")
+                .audience(java.util.List.of("vhg-intelligence-api"))
                 .subject("admin-1")
                 .issuedAt(Instant.now().minusSeconds(60))
                 .expiresAt(Instant.now().plusSeconds(300))

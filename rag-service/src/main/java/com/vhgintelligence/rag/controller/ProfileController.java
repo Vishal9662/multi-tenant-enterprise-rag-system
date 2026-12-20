@@ -30,11 +30,16 @@ public class ProfileController {
                 .toList();
         boolean admin = authorities.contains(adminProperties.requiredAuthority());
         String tenantId = authentication.getToken().getClaimAsString("tenant_id");
-        List<String> roles = authorities.stream()
-                .filter(a -> a.startsWith("ROLE_"))
-                .map(a -> a.substring("ROLE_".length()))
-                .sorted()
-                .toList();
+        List<String> roles = authentication.getToken().getClaimAsStringList("tenant_roles");
+        if (roles == null) {
+            roles = authorities.stream()
+                    .filter(a -> a.startsWith("ROLE_"))
+                    .map(a -> a.substring("ROLE_".length()))
+                    .sorted()
+                    .toList();
+        } else {
+            roles = roles.stream().filter(r -> r != null && !r.isBlank()).map(String::trim).sorted().toList();
+        }
         log.debug("Profile requested: subjectPresent={} tenantPresent={} admin={}",
                 authentication.getToken().getSubject() != null, tenantId != null, admin);
         return new ProfileResponse(authentication.getToken().getSubject(), tenantId, admin, roles);
