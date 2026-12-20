@@ -25,7 +25,10 @@ import org.springframework.boot.test.context.SpringBootTest;
  * as the table owner. That is what makes the test meaningful — the owner would bypass RLS and the
  * suite would pass even with no policies at all.
  */
-@SpringBootTest(properties = "vhg.security.jwt.secret=" + DocumentTenantIsolationTest.SECRET)
+@SpringBootTest(properties = {
+        "vhg.security.jwt.secret=" + DocumentTenantIsolationTest.SECRET,
+        "vhg.security.jwt.issuer=https://issuer.test",
+        "vhg.security.jwt.audience=vhg-intelligence-api"})
 class DocumentTenantIsolationTest extends PostgresBackedTest {
 
     static final String SECRET = "vhg-isolation-test-secret-0123456789";

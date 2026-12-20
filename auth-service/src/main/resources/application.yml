@@ -1,0 +1,57 @@
+spring:
+  application:
+    name: auth-service
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    # Empty defaults fail loudly: an auth service without its identity database must not start.
+    url: ${VHG_AUTH_DB_URL:jdbc:postgresql://localhost:5432/vhg}
+    username: ${VHG_AUTH_DB_USER:vhg_auth}
+    password: ${VHG_AUTH_DB_PASSWORD:vhg-local-auth-password}
+    hikari:
+      connection-init-sql: SET search_path TO auth
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    default-schema: auth
+    schemas: auth
+    # Migrations run as the owner; request traffic uses the restrictive role from datasource.*.
+    user: ${VHG_AUTH_DB_OWNER:}
+    password: ${VHG_AUTH_DB_OWNER_PASSWORD:}
+
+server:
+  port: 8083
+
+vhg:
+  auth:
+    # Issuer is external and must match what gateway/services validate.
+    issuer: ${VHG_AUTH_ISSUER:}
+    signing-key: ${VHG_AUTH_SIGNING_KEY:}
+    signing-key-id: ${VHG_AUTH_SIGNING_KEY_ID:vhg-auth-1}
+    client-id: ${VHG_AUTH_CLIENT_ID:}
+    client-secret: ${VHG_AUTH_CLIENT_SECRET:}
+    redirect-uris: ${VHG_AUTH_REDIRECT_URIS:http://localhost:8080/login/oauth2/code/vhg}
+    # Access-token audience must match the value validated by the gateway and resource services.
+    api-audience: ${VHG_AUTH_API_AUDIENCE:vhg-intelligence-api}
+    access-token-ttl: ${VHG_AUTH_ACCESS_TOKEN_TTL:15m}
+    refresh-token-ttl: ${VHG_AUTH_REFRESH_TOKEN_TTL:8h}
+    ui-base-url: ${VHG_UI_BASE_URL:http://localhost:4200}
+    invitation:
+      # Required outside tests; SMTP host is supplied as SPRING_MAIL_HOST by the deployment.
+      from: ${VHG_INVITATION_MAIL_FROM:}
+      ttl: ${VHG_INVITATION_TTL:48h}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+logging:
+  pattern:
+    console: "%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX} %-5level [%thread] %logger{36} - %msg%n"

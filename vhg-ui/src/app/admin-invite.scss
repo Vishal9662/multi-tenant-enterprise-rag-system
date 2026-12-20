@@ -1,0 +1,16 @@
+:host { display: block; }
+.admin-invite { max-width: 680px; padding: 5vh 5.1vw; }
+.invite-header h1 { margin: 8px 0 10px; color: var(--ink); font-size: clamp(26px, 3vw, 38px); letter-spacing: -.04em; }
+.eyebrow { margin: 0; color: #67a489; font-size: 10px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; }
+.intro { margin: 0 0 28px; color: var(--muted); font-size: 13px; line-height: 1.6; }
+.invite-form { display: grid; gap: 18px; max-width: 460px; }
+label { display: grid; gap: 7px; color: #536365; font-size: 11px; font-weight: 650; }
+select, input { width: 100%; padding: 11px 12px; border: 1px solid var(--line); border-radius: 7px; background: white; color: var(--ink); font: inherit; font-size: 13px; }
+select:focus-visible, input:focus-visible, button:focus-visible { outline: 3px solid #91c5b6; outline-offset: 2px; }
+.primary-button { justify-self: start; padding: 11px 20px; border: 0; border-radius: 7px; background: var(--ink); color: white; font: inherit; font-size: 12px; font-weight: 650; cursor: pointer; }
+.primary-button:disabled { opacity: .6; cursor: wait; }
+.hint { margin: -6px 0 0; color: #899493; font-size: 11px; line-height: 1.5; }
+.notice { max-width: 460px; padding: 16px; border: 1px solid var(--line); border-radius: 8px; background: #fbfcfb; color: #536365; font-size: 13px; }
+.notice button { margin-top: 10px; padding: 7px 12px; border: 1px solid var(--line); border-radius: 6px; background: white; font: inherit; font-size: 11px; cursor: pointer; }
+.error { margin: 0; color: #a6403a; font-size: 12px; }
+.success { margin: 0; color: #2f7a58; font-size: 12px; }

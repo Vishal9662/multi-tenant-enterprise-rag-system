@@ -35,8 +35,11 @@ public class JwtDecoderConfig {
     private static final Logger log = LoggerFactory.getLogger(JwtDecoderConfig.class);
 
     @Bean
-    JwtDecoder jwtDecoder(JwtProperties properties) {
+    JwtDecoder jwtDecoder(JwtProperties properties,
+                          org.springframework.core.env.Environment environment) {
+        boolean devProfile = java.util.Arrays.asList(environment.getActiveProfiles()).contains("dev");
         if (StringUtils.hasText(properties.jwkSetUri())) {
+            requireIssuerAndAudience(properties, "JWKS", devProfile);
             NimbusJwtDecoder decoder = NimbusJwtDecoder.withJwkSetUri(properties.jwkSetUri()).build();
             decoder.setJwtValidator(validator(properties));
             log.info("JWT decoder uses JWKS trust anchor: {} issuerConfigured={} audienceConfigured={}",
@@ -45,10 +48,17 @@ public class JwtDecoderConfig {
             return decoder;
         }
         if (StringUtils.hasText(properties.secret())) {
+            requireIssuerAndAudience(properties, "HS256 secret", devProfile);
             NimbusJwtDecoder decoder = NimbusJwtDecoder.withSecretKey(secretKey(properties.secret())).build();
             decoder.setJwtValidator(validator(properties));
-            log.warn("JWT decoder uses a shared HS256 secret (dev only). issuerConfigured={} audienceConfigured={}",
-                    StringUtils.hasText(properties.issuer()), StringUtils.hasText(properties.audience()));
+            if (devProfile) {
+                log.warn("JWT decoder uses a shared HS256 secret (dev only). issuer={} audience={}",
+                        properties.issuer(), properties.audience());
+            } else {
+                // Non-dev secret use is discouraged, but issuer/audience are still fail-closed.
+                log.warn("JWT decoder uses a shared HS256 secret outside dev profile; configure JWKS for deployed environments. issuer={} audience={}",
+                        properties.issuer(), properties.audience());
+            }
             return decoder;
         }
         log.error("Startup aborted: no JWT trust anchor configured");
@@ -60,21 +70,27 @@ public class JwtDecoderConfig {
     private static OAuth2TokenValidator<Jwt> validator(JwtProperties properties) {
         List<OAuth2TokenValidator<Jwt>> validators = new ArrayList<>();
         validators.add(JwtValidators.createDefault());
-        if (StringUtils.hasText(properties.issuer())) {
-            validators.add(new JwtIssuerValidator(properties.issuer()));
-        }
-        if (StringUtils.hasText(properties.audience())) {
-            validators.add(new JwtClaimValidator<Object>("aud", aud -> {
-                if (aud instanceof String value) {
-                    return properties.audience().equals(value);
-                }
-                if (aud instanceof Collection<?> values) {
-                    return values.contains(properties.audience());
-                }
-                return false;
-            }));
-        }
+        validators.add(new JwtIssuerValidator(properties.issuer()));
+        validators.add(new JwtClaimValidator<Object>("aud", aud -> {
+            if (aud instanceof String value) {
+                return properties.audience().equals(value);
+            }
+            if (aud instanceof Collection<?> values) {
+                return values.contains(properties.audience());
+            }
+            return false;
+        }));
         return new DelegatingOAuth2TokenValidator<>(validators);
+    }
+
+    private static void requireIssuerAndAudience(JwtProperties properties, String anchor, boolean devProfile) {
+        if (StringUtils.hasText(properties.issuer()) && StringUtils.hasText(properties.audience())) {
+            return;
+        }
+        String qualifier = devProfile ? " (dev profile)" : "";
+        log.error("Startup aborted: JWT issuer/audience not configured for {}{}", anchor, qualifier);
+        throw new IllegalStateException("Set vhg.security.jwt.issuer and vhg.security.jwt.audience "
+                + "for " + anchor + " token validation.");
     }
 
     private static SecretKey secretKey(String secret) {

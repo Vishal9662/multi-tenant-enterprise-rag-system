@@ -34,7 +34,7 @@ public class TenantAuthorizationController {
     public List<TenantRoleResponse> listRoles(@AuthenticationPrincipal Jwt jwt) {
         TenantId tenantId = TenantContext.require();
         log.info("Tenant roles list requested: tenantId={}", tenantId);
-        return service.listRoles(tenantId, jwt.getIssuer() == null ? null : jwt.getIssuer().toString(), jwt.getSubject());
+        return service.listRoles(tenantId, iss(jwt), jwt.getSubject(), jwt.getClaimAsStringList("tenant_roles"));
     }
 
     @PostMapping("/roles")
@@ -42,14 +42,14 @@ public class TenantAuthorizationController {
                                          @AuthenticationPrincipal Jwt jwt) {
         TenantId tenantId = TenantContext.require();
         log.info("Tenant role create requested: tenantId={} role={}", tenantId, request.name());
-        return service.createRole(tenantId, iss(jwt), jwt.getSubject(), request, actor(jwt));
+        return service.createRole(tenantId, iss(jwt), jwt.getSubject(), jwt.getClaimAsStringList("tenant_roles"), request, actor(jwt));
     }
 
     @GetMapping("/members")
     public List<TenantMemberResponse> listMembers(@AuthenticationPrincipal Jwt jwt) {
         TenantId tenantId = TenantContext.require();
         log.info("Tenant members list requested: tenantId={}", tenantId);
-        return service.listMembers(tenantId, iss(jwt), jwt.getSubject());
+        return service.listMembers(tenantId, iss(jwt), jwt.getSubject(), jwt.getClaimAsStringList("tenant_roles"));
     }
 
     @PostMapping("/members")
@@ -57,7 +57,7 @@ public class TenantAuthorizationController {
                                              @AuthenticationPrincipal Jwt jwt) {
         TenantId tenantId = TenantContext.require();
         log.info("Tenant member invite requested: tenantId={} emailPresent={}", tenantId, request.email() != null);
-        return service.inviteMember(tenantId, iss(jwt), jwt.getSubject(), request, actor(jwt));
+        return service.inviteMember(tenantId, iss(jwt), jwt.getSubject(), jwt.getClaimAsStringList("tenant_roles"), request, actor(jwt));
     }
 
     private static String iss(Jwt jwt) {

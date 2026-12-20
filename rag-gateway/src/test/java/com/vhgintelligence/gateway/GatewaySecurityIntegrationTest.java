@@ -22,7 +22,15 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpHeaders;
+import org.springframework.web.server.session.DefaultWebSessionManager;
+import org.springframework.web.server.session.InMemoryWebSessionStore;
+import org.springframework.web.server.session.WebSessionIdResolver;
+import org.springframework.web.server.session.WebSessionManager;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.JwsHeader;
@@ -45,8 +53,18 @@ import org.springframework.test.web.reactive.server.WebTestClient;
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {
                 "vhg.security.jwt.secret=" + GatewaySecurityIntegrationTest.SECRET,
+                "vhg.security.jwt.issuer=https://issuer.test",
+                "vhg.security.jwt.audience=vhg-intelligence-api",
+                "vhg.bff.issuer=https://issuer.test",
+                "vhg.bff.client-id=gateway-test-client",
+                "vhg.bff.client-secret=gateway-test-secret",
+                "vhg.bff.redirect-uri=http://localhost:8080/login/oauth2/code/vhg",
+                "vhg.bff.secure-cookie=false",
+                "spring.autoconfigure.exclude=org.springframework.boot.session.autoconfigure.SessionAutoConfiguration,org.springframework.boot.session.data.redis.autoconfigure.SessionDataRedisAutoConfiguration",
+                "management.health.redis.enabled=false",
                 "vhg.security.cors.allowed-origins[0]=http://localhost:4200"
         })
+@Import(GatewaySecurityIntegrationTest.InMemorySessionTestConfig.class)
 class GatewaySecurityIntegrationTest {
 
     static final String SECRET = "vhg-gateway-test-secret-0123456789";
@@ -64,7 +82,9 @@ class GatewaySecurityIntegrationTest {
      * (overriding a single indexed property such as {@code routes[0].uri} breaks binding).
      */
     static {
-        System.setProperty("RAG_SERVICE_URL", "http://localhost:" + DOWNSTREAM.getAddress().getPort());
+        String stub = "http://localhost:" + DOWNSTREAM.getAddress().getPort();
+        System.setProperty("RAG_SERVICE_URL", stub);
+        System.setProperty("AUTH_SERVICE_URL", stub);
     }
 
     @LocalServerPort
@@ -74,6 +94,7 @@ class GatewaySecurityIntegrationTest {
     static void stopDownstream() {
         DOWNSTREAM.stop(0);
         System.clearProperty("RAG_SERVICE_URL");
+        System.clearProperty("AUTH_SERVICE_URL");
     }
 
     @BeforeEach
@@ -99,6 +120,85 @@ class GatewaySecurityIntegrationTest {
         assertThat(FORWARDED_PATH.get())
                 .as("an unauthenticated request must never reach the downstream")
                 .isNull();
+    }
+
+    @Test
+    void allowsOidcDiscoveryWithoutToken() {
+        HttpStatusCode status = client().get().uri("/.well-known/openid-configuration")
+                .exchange()
+                .returnResult(String.class)
+                .getStatus();
+        assertThat(status.is2xxSuccessful()).isTrue();
+        assertThat(FORWARDED_PATH.get()).isEqualTo("/.well-known/openid-configuration");
+    }
+
+    @Test
+    void startsBffLoginWithAnOpaqueSecureCookieSession() {
+        var response = client().get().uri("/oauth2/authorization/vhg")
+                .exchange()
+                .returnResult(String.class);
+
+        assertThat(response.getStatus().is3xxRedirection()).isTrue();
+        assertThat(response.getResponseHeaders().getLocation().toString())
+                .contains("https://issuer.test/oauth2/authorize")
+                .contains("redirect_uri=http://localhost:8080/login/oauth2/code/vhg")
+                .contains("code_challenge_method=S256");
+        assertThat(response.getResponseHeaders().get(HttpHeaders.SET_COOKIE))
+                .anySatisfy(cookie -> assertThat(cookie)
+                        .contains("VHGSESSION=")
+                        .contains("HTTPOnly")
+                        .contains("SameSite=Lax")
+                        .contains("Path=/"));
+        assertThat(FORWARDED_PATH.get())
+                .as("the BFF login endpoint must be handled by the gateway, not proxied to auth-service")
+                .isNull();
+    }
+
+    @Test
+    void forwardsOauthProtocolEndpointsWithoutToken() {
+        for (String path : List.of(
+                "/oauth2/authorize",
+                "/oauth2/token",
+                "/oauth2/jwks",
+                "/oauth2/revoke",
+                "/oauth2/introspect",
+                "/oauth2/device_authorization",
+                "/oauth2/device_verification")) {
+            HttpStatusCode status = client().get().uri(path)
+                    .exchange()
+                    .returnResult(String.class)
+                    .getStatus();
+            assertThat(status.is2xxSuccessful()).as(path).isTrue();
+            assertThat(FORWARDED_PATH.get()).as(path).isEqualTo(path);
+        }
+    }
+
+    @Test
+    void csrfBootstrapIssuesAngularReadableCookieAndLogoutRejectsMissingCsrf() {
+        var csrfResponse = client().get().uri("/bff/csrf")
+                .exchange()
+                .returnResult(String.class);
+        assertThat(csrfResponse.getStatus().value()).isEqualTo(204);
+        assertThat(csrfResponse.getResponseHeaders().get(HttpHeaders.SET_COOKIE))
+                .anySatisfy(cookie -> assertThat(cookie)
+                        .contains("XSRF-TOKEN=")
+                        .doesNotContain("HttpOnly")
+                        .contains("SameSite=Lax"));
+
+        client().post().uri("/bff/logout")
+                .exchange()
+                .expectStatus().isForbidden();
+    }
+
+    @Test
+    void forwardsAuthApiWithToken() {
+        HttpStatusCode status = client().get().uri("/api/v1/auth/me")
+                .header("Authorization", "Bearer " + token(Instant.now().plusSeconds(300)))
+                .exchange()
+                .returnResult(String.class)
+                .getStatus();
+        assertThat(status.is2xxSuccessful()).isTrue();
+        assertThat(FORWARDED_PATH.get()).isEqualTo("/api/v1/auth/me");
     }
 
     @Test
@@ -223,6 +323,8 @@ class GatewaySecurityIntegrationTest {
 
     private static String token(Instant expiresAt) {
         JwtClaimsSet claims = JwtClaimsSet.builder()
+                .issuer("https://issuer.test")
+                .audience(java.util.List.of("vhg-intelligence-api"))
                 .subject("user-1")
                 .claim("tenant_id", UUID.randomUUID().toString())
                 .issuedAt(Instant.now().minusSeconds(600))
@@ -232,5 +334,16 @@ class GatewaySecurityIntegrationTest {
                 new ImmutableSecret<>(SECRET.getBytes(StandardCharsets.UTF_8)));
         JwsHeader header = JwsHeader.with(MacAlgorithm.HS256).build();
         return encoder.encode(JwtEncoderParameters.from(header, claims)).getTokenValue();
+    }
+
+    @TestConfiguration(proxyBeanMethods = false)
+    static class InMemorySessionTestConfig {
+        @Bean
+        WebSessionManager webSessionManager(WebSessionIdResolver sessionIdResolver) {
+            DefaultWebSessionManager manager = new DefaultWebSessionManager();
+            manager.setSessionStore(new InMemoryWebSessionStore());
+            manager.setSessionIdResolver(sessionIdResolver);
+            return manager;
+        }
     }
 }

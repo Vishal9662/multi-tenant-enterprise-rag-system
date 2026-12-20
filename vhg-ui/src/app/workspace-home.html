@@ -1,0 +1,50 @@
+<div class="workspace-layout">
+  <aside class="sidebar" aria-label="Workspace navigation">
+    <a class="wordmark" routerLink="/overview" aria-label="VHG Intelligence home">
+      <span class="brand-mark" aria-hidden="true">V</span>
+      <span>VHG <strong>Intelligence</strong></span>
+    </a>
+    <div class="workspace-label">YOUR WORKSPACE</div>
+    <nav class="primary-nav" aria-label="Primary">
+      <a class="nav-item" routerLink="/overview" routerLinkActive="active" ariaCurrentWhenActive="page" [routerLinkActiveOptions]="{ exact: true }">
+        <span aria-hidden="true">⌂</span> Overview
+      </a>
+      <a class="nav-item" routerLink="/documents" routerLinkActive="active" ariaCurrentWhenActive="page">
+        <span aria-hidden="true">▤</span> Documents
+      </a>
+      <span class="nav-item disabled" aria-disabled="true" title="Chat is the next workspace area">
+        <span aria-hidden="true">✳</span> Chat <small>Coming soon</small>
+      </span>
+      @if (isPlatformAdmin()) {
+        <a class="nav-item" routerLink="/admin/invite" routerLinkActive="active" ariaCurrentWhenActive="page">
+          <span aria-hidden="true">✉</span> Invite members
+        </a>
+      }
+    </nav>
+    <div class="sidebar-note">
+      <span class="note-icon" aria-hidden="true">✳</span>
+      <p>Answers grounded in your organization’s trusted knowledge.</p>
+    </div>
+    <div class="sidebar-bottom">
+      @if (user(); as currentUser) {
+        <span class="avatar" aria-hidden="true">{{ currentUser.displayName.slice(0, 1).toUpperCase() }}</span>
+        <div class="user-summary">
+          <strong>{{ currentUser.displayName }}</strong>
+          <span>{{ currentUser.email }}</span>
+        </div>
+        <button class="sign-out-button" type="button" aria-label="Sign out" title="Sign out" (click)="session.logout()">
+          <span class="sign-out-icon" aria-hidden="true">⇥</span>
+          <span class="sign-out-label">Sign out</span>
+        </button>
+      }
+    </div>
+  </aside>
+
+  <section class="workspace-main">
+    <header class="workspace-topbar">
+      <span>Workspace</span>
+      <span class="secure-note"><span aria-hidden="true">●</span> Secure session</span>
+    </header>
+    <router-outlet />
+  </section>
+</div>

@@ -1,11 +1,59 @@
 spring:
   application:
     name: rag-gateway
+  data:
+    redis:
+      host: ${VHG_REDIS_HOST:localhost}
+      port: ${VHG_REDIS_PORT:6379}
+      password: ${VHG_REDIS_PASSWORD:}
+  session:
+    timeout: ${VHG_BFF_SESSION_TIMEOUT:30m}
+    redis:
+      namespace: vhg:gateway:session
   cloud:
     gateway:
       server:
         webflux:
           routes:
+            - id: auth-oidc-discovery
+              uri: ${AUTH_SERVICE_URL:http://localhost:8083}
+              predicates:
+                - Path=/.well-known/openid-configuration
+              filters:
+                - RemoveRequestHeader=X-Tenant-Id
+            - id: auth-oauth2
+              uri: ${AUTH_SERVICE_URL:http://localhost:8083}
+              predicates:
+                # Gateway handles /oauth2/authorization/** (browser BFF login); only proxy
+                # Spring Authorization Server protocol endpoints to auth-service.
+                - Path=/oauth2/authorize,/oauth2/token,/oauth2/jwks,/oauth2/revoke,/oauth2/introspect,/oauth2/device_authorization,/oauth2/device_verification
+              filters:
+                - RemoveRequestHeader=X-Tenant-Id
+            - id: auth-userinfo
+              uri: ${AUTH_SERVICE_URL:http://localhost:8083}
+              predicates:
+                - Path=/userinfo
+              filters:
+                - RemoveRequestHeader=X-Tenant-Id
+            - id: auth-login
+              uri: ${AUTH_SERVICE_URL:http://localhost:8083}
+              predicates:
+                - Path=/login
+              filters:
+                - RemoveRequestHeader=X-Tenant-Id
+            - id: auth-public-invitation-acceptance
+              uri: ${AUTH_SERVICE_URL:http://localhost:8083}
+              predicates:
+                - Path=/api/v1/auth/invitations/accept
+              filters:
+                - RemoveRequestHeader=X-Tenant-Id
+            - id: auth-api
+              uri: ${AUTH_SERVICE_URL:http://localhost:8083}
+              predicates:
+                - Path=/api/v1/auth/**
+              filters:
+                - TokenRelay
+                - RemoveRequestHeader=X-Tenant-Id
             - id: rag-api
               uri: ${RAG_SERVICE_URL:http://localhost:8081}
               predicates:
@@ -15,21 +63,34 @@ spring:
                 - 'RewritePath=/api/v1/rag/(?<segment>.*), /api/v1/$\{segment}'
                 # Tenant identity must come from the token only (ADR-0002): drop client headers.
                 - RemoveRequestHeader=X-Tenant-Id
+                - TokenRelay
             - id: rag-admin
               uri: ${RAG_SERVICE_URL:http://localhost:8081}
               predicates:
                 - Path=/api/v1/admin/**
               filters:
                 # Admin paths keep their names; the service enforces the role again.
+                - TokenRelay
                 - RemoveRequestHeader=X-Tenant-Id
 server:
   port: 8080
 
 vhg:
+  bff:
+    issuer: ${VHG_AUTH_ISSUER:http://localhost:8083}
+    client-id: ${VHG_AUTH_CLIENT_ID:vhg-ui}
+    # No deployed default: dev-only config supplies the local value. Fail closed without env.
+    client-secret: ${VHG_AUTH_CLIENT_SECRET:}
+    redirect-uri: ${VHG_BFF_REDIRECT_URI:http://localhost:8080/login/oauth2/code/vhg}
+    secure-cookie: ${VHG_BFF_SECURE_COOKIE:true}
+    ui-base-url: ${VHG_UI_ORIGIN:http://localhost:8080}
   security:
     jwt:
       jwk-set-uri: ${VHG_JWT_JWK_SET_URI:}
       secret: ${VHG_JWT_SECRET:}
+      # Required for token validation. Dev profile supplies local defaults; deployments use env.
+      issuer: ${VHG_JWT_ISSUER:}
+      audience: ${VHG_JWT_AUDIENCE:}
     admin:
       role-claim: ${VHG_ADMIN_ROLE_CLAIM:roles}
       role: ${VHG_ADMIN_ROLE:vhg-platform-admin}

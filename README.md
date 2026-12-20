@@ -1,31 +1,33 @@
-# VHG Intelligence — Multi-Tenant RAG Platform
+# VHG Intelligence — Multi-Tenant Knowledge Platform
 
-VHG Intelligence is an enterprise knowledge platform that helps organizations make trusted information easier to find and use. Teams can organize internal documents, control who can access them, and ask questions in natural language to receive answers grounded in their organization's sources.
+VHG Intelligence helps organizations turn internal documents into trusted, role-aware knowledge. Employees can find the material they are allowed to see and ask questions in natural language, with answers linked to their source documents.
+
+The product is being developed as a secure workspace for multiple organizations. Each organization manages its own knowledge, while platform administrators handle tenant onboarding and lifecycle.
+
+## Product experience
+
+The Angular application currently includes:
+
+- OIDC sign-in through the VHG gateway, with server-managed browser sessions.
+- A workspace overview and document library for listing, uploading, and deleting documents.
+- Explicit role audiences on upload, so tenant users only see documents they are authorized to access.
+- An administrator invitation flow for selecting an active tenant and assigning tenant roles.
+- Visible sign-out controls across screen sizes.
+
+The backend supports tenant-scoped document processing and role-filtered chat retrieval with source references. The chat experience and broader platform-administration screens are still in development. The local invitation email flow has been verified with Mailpit; production email requires a configured SMTP provider and verified sender domain.
+
+## Product capabilities
+
+- **Private organization workspaces:** Tenant identity is derived from validated authentication, and tenant data is isolated in storage and retrieval.
+- **Role-aware knowledge:** Documents carry an explicit audience of tenant roles. Document APIs and chat retrieval enforce those grants.
+- **Traceable answers:** Chat searches authorized document chunks and returns source references with generated answers.
+- **Document lifecycle:** Uploads move through asynchronous extraction, chunking, embedding, and readiness states. Users can monitor status and remove documents.
+- **Tenant administration:** Backend workflows support tenant lifecycle operations with audit and offboarding data purge. The full administration experience is still being built in the UI.
+- **Operational controls:** Processing uses retries, leases, dead-letter routing, and metrics to make failures observable and recoverable.
 
 ## Vision
 
-Make organizational knowledge accessible at the moment people need it—while preserving the ownership, permissions, and context that make that knowledge trustworthy.
-
-## Purpose and goals
-
-VHG Intelligence is designed to help organizations:
-
-- Turn scattered documents into a searchable, useful knowledge source.
-- Give employees clear, role-based access to the information relevant to their work.
-- Get direct answers with source references, so people can trace an answer back to its supporting material.
-- Keep each organization's data isolated throughout storage, processing, and retrieval.
-- Support a dependable knowledge lifecycle, from document upload and processing through tenant administration and offboarding.
-
-The platform brings secure document management and AI-assisted knowledge discovery together, with access controls and source grounding built into the experience.
-
-## What the platform provides
-
-- **Tenant-aware security:** JWT-authenticated requests derive tenant identity from the validated token. PostgreSQL row-level security (RLS), tenant-scoped repository operations, and tenant ownership constraints protect tenant data throughout ingestion and retrieval.
-- **Role-based document access:** Tenant administrators manage members and roles. Each uploaded document is assigned an audience of roles, and both document APIs and chat retrieval enforce that audience.
-- **Reliable document lifecycle:** Originals are stored separately from metadata and embeddings. Kafka-backed processing extracts, chunks, and embeds documents asynchronously, with claim fencing, lease recovery, bounded retries, and dead-letter routing.
-- **Grounded answers:** Questions are embedded, matched against authorized document chunks, and sent with retrieved context to the language model. Answers include source references.
-- **Tenant lifecycle management:** Platform administrators can create, suspend, restore, and offboard tenants. Administrative lifecycle actions are version-checked and audited; offboarding purges tenant data.
-- **Operational visibility:** Structured logs and metrics report processing outcomes, durations, extracted sizes, chunk counts, provider retries, and Kafka retry/dead-letter activity.
+Make organizational knowledge accessible at the moment people need it while preserving the ownership, permissions, and context that make it trustworthy.
 
 ## Architecture
 

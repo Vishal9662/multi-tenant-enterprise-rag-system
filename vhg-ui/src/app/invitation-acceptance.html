@@ -1,0 +1,37 @@
+<main class="invite-frame">
+  <section class="invite-card" aria-labelledby="invite-title">
+    <span class="brand-mark" aria-hidden="true">V</span>
+    @if (accepted()) {
+      <p class="eyebrow">Invitation accepted</p>
+      <h1 id="invite-title">Your account is ready.</h1>
+      <p>You can now sign in to VHG Intelligence.</p>
+      <button class="primary-button" type="button" (click)="signIn()">Continue to sign in</button>
+    } @else {
+      <p class="eyebrow">VHG Intelligence</p>
+      <h1 id="invite-title">Finish setting up your account</h1>
+      <p>Choose your name and a password to accept the invitation.</p>
+      @if (error()) {
+        <p class="error-message" role="alert">{{ error() }}</p>
+      }
+      @if (token()) {
+      <form (ngSubmit)="accept()">
+        <label for="display-name">Your name</label>
+        <input id="display-name" name="displayName" autocomplete="name" required maxlength="200"
+          [ngModel]="displayName()" (ngModelChange)="displayName.set($event)">
+        <label for="password">Password</label>
+        <input id="password" name="password" type="password" autocomplete="new-password" required minlength="12"
+          [ngModel]="password()" (ngModelChange)="password.set($event)">
+        <label for="password-confirmation">Confirm password</label>
+        <input id="password-confirmation" name="passwordConfirmation" type="password" autocomplete="new-password" required
+          [ngModel]="passwordConfirmation()" (ngModelChange)="passwordConfirmation.set($event)">
+        <button class="primary-button" type="submit" [disabled]="submitting() || !token()">
+          {{ submitting() ? 'Setting up your account…' : 'Accept invitation' }}
+        </button>
+      </form>
+      } @else {
+        <p class="error-message" role="alert">This invitation link is missing its token. Ask your administrator for a new link.</p>
+      }
+      <p class="password-hint">Use at least 12 characters. Your invitation expires after 48 hours.</p>
+    }
+  </section>
+</main>

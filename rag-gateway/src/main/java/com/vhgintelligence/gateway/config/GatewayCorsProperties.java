@@ -21,7 +21,7 @@ public record GatewayCorsProperties(
                 ? List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
                 : List.copyOf(allowedMethods);
         allowedHeaders = allowedHeaders == null
-                ? List.of("Authorization", "Content-Type", "Accept")
+                ? List.of("Authorization", "Content-Type", "Accept", "X-XSRF-TOKEN")
                 : List.copyOf(allowedHeaders);
         if (maxAge <= 0) {
             maxAge = 3600;

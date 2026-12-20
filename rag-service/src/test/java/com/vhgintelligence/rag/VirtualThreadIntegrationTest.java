@@ -32,7 +32,10 @@ import org.springframework.web.filter.OncePerRequestFilter;
  */
 @SpringBootTest(
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = "vhg.security.jwt.secret=vhg-virtual-thread-test-secret-0123456789")
+        properties = {
+                "vhg.security.jwt.secret=vhg-virtual-thread-test-secret-0123456789",
+                "vhg.security.jwt.issuer=https://issuer.test",
+                "vhg.security.jwt.audience=vhg-intelligence-api"})
 @Import(VirtualThreadIntegrationTest.ThreadProbeConfiguration.class)
 class VirtualThreadIntegrationTest extends PostgresBackedTest {
 

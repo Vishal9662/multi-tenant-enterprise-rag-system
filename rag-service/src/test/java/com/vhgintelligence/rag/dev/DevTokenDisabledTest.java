@@ -15,7 +15,10 @@ import org.springframework.test.web.servlet.MockMvc;
  * The token-minting endpoint must not exist outside the {@code dev} profile. Without it there is
  * no way to obtain a token from the running service, which is the point.
  */
-@SpringBootTest(properties = "vhg.security.jwt.secret=" + DevTokenDisabledTest.SECRET)
+@SpringBootTest(properties = {
+        "vhg.security.jwt.secret=" + DevTokenDisabledTest.SECRET,
+        "vhg.security.jwt.issuer=https://issuer.test",
+        "vhg.security.jwt.audience=vhg-intelligence-api"})
 @AutoConfigureMockMvc
 class DevTokenDisabledTest extends PostgresBackedTest {
 

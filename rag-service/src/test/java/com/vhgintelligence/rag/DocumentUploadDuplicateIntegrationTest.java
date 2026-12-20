@@ -178,6 +178,7 @@ class DocumentUploadDuplicateIntegrationTest extends PostgresBackedTest {
     private static String token(String tenantClaim, String subject) {
         JwtClaimsSet claims = JwtClaimsSet.builder()
                 .issuer("https://issuer.test")
+                .audience(List.of("vhg-intelligence-api"))
                 .subject(subject)
                 .issuedAt(Instant.now().minusSeconds(60))
                 .expiresAt(Instant.now().plusSeconds(300))
