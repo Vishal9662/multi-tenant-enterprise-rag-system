@@ -14,12 +14,27 @@ spring:
     gateway:
       server:
         webflux:
+          # The gateway is the public edge. Preserve the browser-facing Host so downstream
+          # services (auth-service login redirects and saved requests) build public URLs, and
+          # synthesize clean X-Forwarded-* headers from the incoming request instead of trusting
+          # client-supplied values. Standard "Forwarded" is stripped.
+          trusted-proxies: ".*"
+          forwarded:
+            enabled: false
+          x-forwarded:
+            enabled: true
+            for-append: false
+            host-append: false
+            port-append: false
+            proto-append: false
+            prefix-append: false
           routes:
             - id: auth-oidc-discovery
               uri: ${AUTH_SERVICE_URL:http://localhost:8083}
               predicates:
                 - Path=/.well-known/openid-configuration
               filters:
+                - PreserveHostHeader
                 - RemoveRequestHeader=X-Tenant-Id
             - id: auth-oauth2
               uri: ${AUTH_SERVICE_URL:http://localhost:8083}
@@ -28,30 +43,35 @@ spring:
                 # Spring Authorization Server protocol endpoints to auth-service.
                 - Path=/oauth2/authorize,/oauth2/token,/oauth2/jwks,/oauth2/revoke,/oauth2/introspect,/oauth2/device_authorization,/oauth2/device_verification
               filters:
+                - PreserveHostHeader
                 - RemoveRequestHeader=X-Tenant-Id
             - id: auth-userinfo
               uri: ${AUTH_SERVICE_URL:http://localhost:8083}
               predicates:
                 - Path=/userinfo
               filters:
+                - PreserveHostHeader
                 - RemoveRequestHeader=X-Tenant-Id
             - id: auth-login
               uri: ${AUTH_SERVICE_URL:http://localhost:8083}
               predicates:
                 - Path=/login
               filters:
+                - PreserveHostHeader
                 - RemoveRequestHeader=X-Tenant-Id
             - id: auth-public-invitation-acceptance
               uri: ${AUTH_SERVICE_URL:http://localhost:8083}
               predicates:
                 - Path=/api/v1/auth/invitations/accept
               filters:
+                - PreserveHostHeader
                 - RemoveRequestHeader=X-Tenant-Id
             - id: auth-api
               uri: ${AUTH_SERVICE_URL:http://localhost:8083}
               predicates:
                 - Path=/api/v1/auth/**
               filters:
+                - PreserveHostHeader
                 - TokenRelay
                 - RemoveRequestHeader=X-Tenant-Id
             - id: rag-api
@@ -62,6 +82,7 @@ spring:
                 # Public path /api/v1/rag/** maps onto the API's /api/v1/** surface.
                 - 'RewritePath=/api/v1/rag/(?<segment>.*), /api/v1/$\{segment}'
                 # Tenant identity must come from the token only (ADR-0002): drop client headers.
+                - PreserveHostHeader
                 - RemoveRequestHeader=X-Tenant-Id
                 - TokenRelay
             - id: rag-admin
@@ -70,6 +91,7 @@ spring:
                 - Path=/api/v1/admin/**
               filters:
                 # Admin paths keep their names; the service enforces the role again.
+                - PreserveHostHeader
                 - TokenRelay
                 - RemoveRequestHeader=X-Tenant-Id
 server:
@@ -78,6 +100,9 @@ server:
 vhg:
   bff:
     issuer: ${VHG_AUTH_ISSUER:http://localhost:8083}
+    # Internal Compose/VPC URL for token, userinfo and JWKS calls. Empty falls back to issuer
+    # for local Maven runs; Compose sets AUTH_SERVICE_URL, so containers never hairpin.
+    backchannel-issuer: ${AUTH_SERVICE_URL:}
     client-id: ${VHG_AUTH_CLIENT_ID:vhg-ui}
     # No deployed default: dev-only config supplies the local value. Fail closed without env.
     client-secret: ${VHG_AUTH_CLIENT_SECRET:}

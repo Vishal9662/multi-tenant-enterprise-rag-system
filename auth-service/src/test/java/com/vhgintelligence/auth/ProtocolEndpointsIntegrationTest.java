@@ -69,6 +69,22 @@ class ProtocolEndpointsIntegrationTest extends AuthIntegrationTest {
     }
 
     @Test
+    void authorizeRedirectUsesBrowserFacingSchemeAndHostFromGatewayHeaders() throws Exception {
+        String location = "http://localhost:" + port + "/oauth2/authorize?response_type=code"
+                + "&client_id=vhg-ui-test&redirect_uri=http%3A%2F%2Flocalhost%3A4200%2Fcallback"
+                + "&scope=openid&state=s&code_challenge=c&code_challenge_method=S256";
+        HttpRequest request = HttpRequest.newBuilder(URI.create(location))
+                .header("Accept", "text/html")
+                .header("X-Forwarded-Proto", "https")
+                .header("X-Forwarded-Host", "app.example.test")
+                .GET().build();
+        HttpResponse<Void> response = client.send(request, HttpResponse.BodyHandlers.discarding());
+        assertThat(response.statusCode()).isBetween(300, 399);
+        assertThat(response.headers().firstValue("Location").orElse(""))
+                .isEqualTo("https://app.example.test/login");
+    }
+
+    @Test
     void tokenEndpointRejectsAnUnknownClient() throws Exception {
         HttpRequest request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/oauth2/token"))
                 .header("Content-Type", "application/x-www-form-urlencoded")

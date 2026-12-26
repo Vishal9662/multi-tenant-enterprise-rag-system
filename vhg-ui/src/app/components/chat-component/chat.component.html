@@ -1,0 +1,70 @@
+<section class="chat-page">
+  <header class="chat-header">
+    <p class="eyebrow">Your organization’s knowledge</p>
+    <h1>Chat</h1>
+    <p>Ask a question about documents you can access. Answers include source excerpts when document search is used.</p>
+  </header>
+
+  @if (!activeTenantId()) {
+    <div class="empty-state" role="status">
+      <h2>Choose an organization</h2>
+      <p>Select an active organization from the top bar before starting a chat.</p>
+    </div>
+  } @else {
+    <section class="conversation" aria-label="Chat conversation" aria-live="polite">
+      @if (messages().length === 0 && !sending()) {
+        <div class="empty-state">
+          <span class="empty-icon" aria-hidden="true">✳</span>
+          <h2>What would you like to know?</h2>
+          <p>Ask about your organization’s policies, procedures, or other uploaded documents.</p>
+        </div>
+      }
+
+      @for (message of messages(); track message.id) {
+        <article class="message" [class.user-message]="message.kind === 'user'" [class.assistant-message]="message.kind === 'assistant'">
+          <p class="message-label">{{ message.kind === 'user' ? 'You' : 'VHG Intelligence' }}</p>
+          <p class="message-text">{{ message.text }}</p>
+          @if (message.kind === 'assistant' && message.sources.length > 0) {
+            <section class="sources" [attr.aria-label]="message.sources.length + ' answer sources'">
+              <h3>Sources</h3>
+              @for (source of message.sources; track source.documentId + ':' + source.chunkIndex; let index = $index) {
+                <article class="source-card">
+                  <p class="source-label">[{{ index + 1 }}] {{ source.filename }} · passage {{ source.chunkIndex + 1 }}</p>
+                  <p>{{ source.excerpt }}</p>
+                </article>
+              }
+            </section>
+          } @else if (message.kind === 'assistant') {
+            <p class="no-sources">No document sources were returned for this answer.</p>
+          }
+        </article>
+      }
+
+      @if (sending()) {
+        <div class="thinking" role="status"><span class="thinking-dot" aria-hidden="true"></span>Preparing an answer…</div>
+      }
+    </section>
+
+    @if (error()) { <p class="chat-error" role="alert">{{ error() }}</p> }
+    <form class="composer" (ngSubmit)="sendMessage()">
+      <label class="visually-hidden" for="chat-message">Your question</label>
+      <textarea
+        id="chat-message"
+        name="message"
+        rows="3"
+        maxlength="4000"
+        placeholder="Ask a question…"
+        [ngModel]="draft()"
+        (ngModelChange)="draft.set($event)"
+        [disabled]="sending()"
+      ></textarea>
+      <div class="composer-footer">
+        <span>{{ draft().length }} / 4,000</span>
+        <button class="send-button" type="submit" [disabled]="!canSend()">
+          {{ sending() ? 'Answering…' : 'Send question' }}
+        </button>
+      </div>
+    </form>
+    <p class="privacy-note">Answers are based only on documents you’re allowed to access. Check the cited passages for context.</p>
+  }
+</section>

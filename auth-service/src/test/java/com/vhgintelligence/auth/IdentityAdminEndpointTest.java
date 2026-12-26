@@ -34,6 +34,7 @@ class IdentityAdminEndpointTest extends AuthIntegrationTest {
                 adminId, "admin@example.com", "Admin", "ACTIVE", "{noop}x");
         jdbc.update("insert into users (id,email,display_name,status,email_verified,password_hash,created_at,updated_at) values (?,?,?,?,true,?,now(),now())",
                 userId, "member@example.com", "Member", "ACTIVE", "{noop}x");
+        ensureRole("TENANT-ADMIN");
         jdbc.update("insert into platform_memberships (user_id,role_id,assigned_at) values (?,'00000000-0000-0000-0000-000000000001',now())", adminId);
 
         String adminToken = token("admin@example.com", List.of("vhg-platform-admin"));
@@ -45,7 +46,7 @@ class IdentityAdminEndpointTest extends AuthIntegrationTest {
                 .build(), HttpResponse.BodyHandlers.ofString());
         assertThat(invite.statusCode()).isEqualTo(200);
         assertThat(invite.body()).contains("\"status\":\"INVITED\"");
-        assertThat(invite.body()).contains("\"tenant-admin\"");
+        assertThat(invite.body()).contains("\"TENANT-ADMIN\"");
 
         HttpResponse<String> activate = client.send(HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/v1/auth/admin/tenants/" + tenantId + "/members/activate"))
                 .header("Authorization", "Bearer " + adminToken)
@@ -69,6 +70,14 @@ class IdentityAdminEndpointTest extends AuthIntegrationTest {
                 .POST(HttpRequest.BodyPublishers.ofString("{\"email\":\"user@example.com\",\"roleNames\":[\"tenant-user\"]}"))
                 .build(), HttpResponse.BodyHandlers.ofString());
         assertThat(invite.statusCode()).isIn(401, 403);
+    }
+
+    private void ensureRole(String roleName) {
+        if (jdbc.query("select id from roles where scope='TENANT' and name=?",
+                (rs, row) -> UUID.fromString(rs.getString("id")), roleName).isEmpty()) {
+            jdbc.update("insert into roles (id,scope,name,description,created_at) values (?,'TENANT',?,'t',now())",
+                    UUID.randomUUID(), roleName);
+        }
     }
 
     private String token(String subject, List<String> roles) {

@@ -16,6 +16,8 @@ export interface AuthenticatedUser {
   emailVerified: boolean;
   platformRoles: string[];
   memberships: Membership[];
+  activeTenantId: string | null;
+  activeTenantRoles: string[];
 }
 
 export type SessionState =
@@ -40,6 +42,33 @@ export class AuthSession {
         return;
       }
       this.state.set({ status: 'unavailable' });
+    }
+  }
+
+  /**
+   * Persists the selected tenant server-side in auth-service, then refreshes the BFF access token
+   * so the next tenant-scoped request carries the selected tenant_id/tenant_roles claims. The
+   * selection is never supplied by a client header.
+   */
+  async selectTenant(tenantId: string): Promise<void> {
+    console.info('Tenant selection started', { tenantId });
+    try {
+      await firstValueFrom(this.http.get<void>('/bff/csrf'));
+      const user = await firstValueFrom(this.http.put<AuthenticatedUser>('/api/v1/auth/me/tenant', {
+        tenantId,
+      }));
+      this.state.set({ status: 'authenticated', user });
+      await firstValueFrom(this.http.post<void>('/bff/refresh', {}));
+      console.info('Tenant selection completed', {
+        tenantId,
+        roleCount: user.activeTenantRoles.length,
+      });
+    } catch (error) {
+      console.warn('Tenant selection failed', {
+        tenantId,
+        status: error instanceof HttpErrorResponse ? error.status : null,
+      });
+      throw error;
     }
   }
 

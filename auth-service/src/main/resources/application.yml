@@ -22,6 +22,9 @@ spring:
 
 server:
   port: 8083
+  # The gateway (or deployment reverse proxy) forwards the public scheme/host; honor those
+  # headers so login redirects and saved requests use the browser-facing URL.
+  forward-headers-strategy: framework
 
 vhg:
   auth:
@@ -37,6 +40,9 @@ vhg:
     access-token-ttl: ${VHG_AUTH_ACCESS_TOKEN_TTL:15m}
     refresh-token-ttl: ${VHG_AUTH_REFRESH_TOKEN_TTL:8h}
     ui-base-url: ${VHG_UI_BASE_URL:http://localhost:4200}
+    # Client-credentials client used by internal services (rag-service tenant cleanup).
+    service-client-id: ${VHG_AUTH_SERVICE_CLIENT_ID:}
+    service-client-secret: ${VHG_AUTH_SERVICE_CLIENT_SECRET:}
     invitation:
       # Required outside tests; SMTP host is supplied as SPRING_MAIL_HOST by the deployment.
       from: ${VHG_INVITATION_MAIL_FROM:}

@@ -67,8 +67,7 @@ public class DocumentRepository {
                  where d.tenant_id = ? and d.id = ?
                    and exists (
                        select 1 from document_audience_roles dar
-                       join tenant_roles r on r.id = dar.role_id and r.tenant_id = dar.tenant_id
-                      where dar.tenant_id = ? and dar.document_id = d.id and r.name in (%s))
+                        where dar.tenant_id = ? and dar.document_id = d.id and dar.role_name in (%s))
                 """.formatted(placeholders), DOCUMENT_ROW_MAPPER, args).stream().findFirst();
     }
 
@@ -106,8 +105,7 @@ public class DocumentRepository {
                        d.failure_reason, d.content_sha256, d.created_at, d.updated_at
                   from documents d
                   join document_audience_roles dar on dar.document_id = d.id and dar.tenant_id = d.tenant_id
-                  join tenant_roles r on r.id = dar.role_id and r.tenant_id = dar.tenant_id
-                 where d.tenant_id = ? and dar.tenant_id = ? and r.name in (%s)
+                 where d.tenant_id = ? and dar.tenant_id = ? and dar.role_name in (%s)
                  order by d.created_at desc
                 """.formatted(placeholders), DOCUMENT_ROW_MAPPER, args);
     }

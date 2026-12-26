@@ -11,12 +11,18 @@ vhg:
       secret-key: ${VHG_S3_SECRET_KEY:vhg-local-s3-secret-change-me}
   security:
     jwt:
-      secret: ${VHG_JWT_SECRET:vhg-local-dev-secret-please-change-32bytes}
-      issuer: ${VHG_JWT_ISSUER:vhg-intelligence-dev}
+      # Local auth-service is the issuer in application-dev.yml.
+      jwk-set-uri: ${VHG_JWT_JWK_SET_URI:http://localhost:8083/oauth2/jwks}
+      secret: VHGVHGVHGVHGVHGVHGVHGVHGVHGVHGVHGVHG
+      issuer: ${VHG_JWT_ISSUER:http://localhost:8083}
       audience: ${VHG_JWT_AUDIENCE:vhg-intelligence-api}
   ingestion:
     outbox:
       enabled: ${VHG_OUTBOX_PUBLISHER_ENABLED:true}
+  auth-service:
+    base-url: ${VHG_AUTH_SERVICE_URL:http://localhost:8083}
+    client-id: ${VHG_AUTH_SERVICE_CLIENT_ID:vhg-internal-service}
+    client-secret: ${VHG_AUTH_SERVICE_CLIENT_SECRET:vhg-local-internal-service-secret-change-me}
 
 spring:
   datasource:

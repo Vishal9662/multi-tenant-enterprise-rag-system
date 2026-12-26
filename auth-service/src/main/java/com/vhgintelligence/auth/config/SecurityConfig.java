@@ -1,5 +1,6 @@
 package com.vhgintelligence.auth.config;
 
+import com.vhgintelligence.auth.identity.IdentityRepository;
 import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -47,16 +48,28 @@ public class SecurityConfig {
     }
 
     @Bean
-    SecurityFilterChain defaultChain(HttpSecurity http) throws Exception {
-        log.info("Configuring auth service default chain: public=[/actuator/health/**,/actuator/info,/login,/error], auth=[/api/v1/auth/me], admin=[/api/v1/auth/admin/** ROLE_vhg-platform-admin]");
+    SecurityFilterChain defaultChain(HttpSecurity http, IdentityRepository identities) throws Exception {
+        log.info("Configuring auth service default chain: public=[/actuator/health/**,/actuator/info,/login,/error,/api/v1/auth/invitations/accept], "
+                + "bearer=[/api/v1/auth/me], internal=[/api/v1/auth/internal/tenants/*/provision SCOPE_" + AuthApiAccess.INTERNAL_PROVISIONING_SCOPE
+                + ", other /api/v1/auth/internal/** SCOPE_" + AuthApiAccess.INTERNAL_CLEANUP_SCOPE + "], "
+                + "admin=[/api/v1/auth/admin/** ROLE_vhg-platform-admin], "
+                + "tenantAdmin=[/api/v1/auth/tenants/*/** ACTIVE membership TENANT_ADMIN]; "
+                + "CSRF protects cookie writes, Bearer and invitation writes are exempt");
         JwtAuthenticationConverter jwtAuth = new JwtAuthenticationConverter();
         jwtAuth.setJwtGrantedAuthoritiesConverter(new JwtRoleAuthoritiesConverter());
-        http.csrf(csrf -> csrf.ignoringRequestMatchers("/api/v1/auth/**"));
+        http.csrf(csrf -> csrf.ignoringRequestMatchers(AuthApiAccess.csrfExempt()));
         http.authorizeHttpRequests(requests -> requests
                 .requestMatchers("/actuator/health/**", "/actuator/info", "/login", "/error").permitAll()
-                .requestMatchers("/api/v1/auth/invitations/accept").permitAll()
-                .requestMatchers("/api/v1/auth/me").authenticated()
-                .requestMatchers("/api/v1/auth/admin/**").hasAuthority("ROLE_vhg-platform-admin")
+                .requestMatchers(AuthApiAccess.INVITATION_ACCEPT).permitAll()
+                .requestMatchers("/api/v1/auth/me", "/api/v1/auth/me/tenant").access(AuthApiAccess.bearerOnly())
+                .requestMatchers("/api/v1/auth/internal/tenants/*/provision")
+                    .access(AuthApiAccess.serviceClient(AuthApiAccess.INTERNAL_PROVISIONING_AUTHORITY))
+                .requestMatchers("/api/v1/auth/internal/**")
+                    .access(AuthApiAccess.serviceClient(AuthApiAccess.INTERNAL_CLEANUP_AUTHORITY))
+                .requestMatchers("/api/v1/auth/admin/**").access(AuthApiAccess.platformAdmin())
+                .requestMatchers("/api/v1/auth/tenants/*/roles", "/api/v1/auth/tenants/*/roles/**",
+                        "/api/v1/auth/tenants/*/members", "/api/v1/auth/tenants/*/members/**")
+                    .access(AuthApiAccess.tenantAdmin(identities))
                 .anyRequest().denyAll());
         http.formLogin(Customizer.withDefaults());
         http.oauth2ResourceServer(resourceServer -> resourceServer.jwt(jwt -> jwt.jwtAuthenticationConverter(jwtAuth)));

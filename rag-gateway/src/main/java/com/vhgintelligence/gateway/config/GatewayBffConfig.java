@@ -1,5 +1,6 @@
 package com.vhgintelligence.gateway.config;
 
+import com.vhgintelligence.gateway.bff.AdminAwareOidcUserService;
 import com.vhgintelligence.gateway.bff.BffLogoutHandler;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -16,8 +17,14 @@ import org.springframework.security.oauth2.client.web.server.WebSessionServerOAu
 import org.springframework.security.oauth2.client.web.DefaultReactiveOAuth2AuthorizedClientManager;
 import org.springframework.security.oauth2.core.AuthorizationGrantType;
 import org.springframework.security.oauth2.core.ClientAuthenticationMethod;
+import org.springframework.security.oauth2.client.oidc.userinfo.OidcReactiveOAuth2UserService;
+import org.springframework.security.oauth2.client.oidc.userinfo.OidcUserRequest;
+import org.springframework.security.oauth2.client.userinfo.DefaultReactiveOAuth2UserService;
+import org.springframework.security.oauth2.client.userinfo.ReactiveOAuth2UserService;
 import org.springframework.security.oauth2.core.oidc.IdTokenClaimNames;
 import org.springframework.security.oauth2.core.oidc.OidcScopes;
+import org.springframework.security.oauth2.core.oidc.user.OidcUser;
+import org.springframework.security.oauth2.jwt.ReactiveJwtDecoder;
 import org.springframework.security.web.server.csrf.CookieServerCsrfTokenRepository;
 import org.springframework.security.web.server.csrf.ServerCsrfTokenRepository;
 import org.springframework.web.server.session.CookieWebSessionIdResolver;
@@ -34,6 +41,11 @@ public class GatewayBffConfig {
     @Bean
     ReactiveClientRegistrationRepository clientRegistrationRepository(GatewayBffProperties properties) {
         String issuer = required(properties.issuer(), "vhg.bff.issuer").replaceAll("/+$", "");
+        // Browser-facing endpoints keep the public issuer; server-to-server calls use the internal
+        // Compose/VPC URL when provided so containers never hairpin through a public hostname.
+        String backchannel = StringUtils.hasText(properties.backchannelIssuer())
+                ? required(properties.backchannelIssuer(), "vhg.bff.backchannel-issuer").replaceAll("/+$", "")
+                : issuer;
         String clientId = required(properties.clientId(), "vhg.bff.client-id");
         String clientSecret = required(properties.clientSecret(), "vhg.bff.client-secret");
         String redirectUri = required(properties.redirectUri(), "vhg.bff.redirect-uri");
@@ -46,15 +58,30 @@ public class GatewayBffConfig {
                 .redirectUri(redirectUri)
                 .scope(OidcScopes.OPENID, OidcScopes.PROFILE, "vhg-api")
                 .authorizationUri(issuer + "/oauth2/authorize")
-                .tokenUri(issuer + "/oauth2/token")
-                .userInfoUri(issuer + "/userinfo")
+                .tokenUri(backchannel + "/oauth2/token")
+                .userInfoUri(backchannel + "/userinfo")
                 .userNameAttributeName(IdTokenClaimNames.SUB)
-                .jwkSetUri(issuer + "/oauth2/jwks")
+                .jwkSetUri(backchannel + "/oauth2/jwks")
+                // Issuer validation still uses the public URI: tokens carry the public issuer.
                 .issuerUri(issuer)
                 .clientName("VHG Intelligence")
                 .build();
-        log.info("Configured VHG browser BFF OAuth client: issuer={} redirectUri={}", issuer, redirectUri);
+        log.info("Configured VHG browser BFF OAuth client: externalIssuer={} backchannelIssuer={} "
+                        + "redirectUri={}", issuer, backchannel, redirectUri);
         return new InMemoryReactiveClientRegistrationRepository(registration);
+    }
+
+    /**
+     * OIDC session principal used by the BFF login. It copies platform role authorities from the
+     * access token so {@code /api/v1/admin/**} can be guarded at the edge for browser sessions too;
+     * Spring Security's OAuth2LoginSpec picks up this typed bean automatically.
+     */
+    @Bean
+    ReactiveOAuth2UserService<OidcUserRequest, OidcUser> oidcUserService(
+            ReactiveJwtDecoder jwtDecoder, AdminSecurityProperties adminProperties) {
+        OidcReactiveOAuth2UserService delegate = new OidcReactiveOAuth2UserService();
+        delegate.setOauth2UserService(new DefaultReactiveOAuth2UserService());
+        return new AdminAwareOidcUserService(delegate, jwtDecoder, adminProperties);
     }
 
     @Bean

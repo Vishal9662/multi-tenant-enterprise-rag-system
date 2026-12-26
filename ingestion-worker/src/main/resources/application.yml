@@ -5,6 +5,10 @@ spring:
     url: ${VHG_DB_URL:jdbc:postgresql://localhost:5432/vhg}
     username: ${VHG_DB_APP_USER:vhg_app}
     password: ${VHG_DB_APP_PASSWORD:vhg-local-app-password}
+  flyway:
+    # Migrations are owned by rag-service/auth-service (ADR-0001). The worker connects as the
+    # non-owner vhg_app role and must never run or validate DDL at startup.
+    enabled: false
   kafka:
     bootstrap-servers: ${VHG_KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
     consumer:

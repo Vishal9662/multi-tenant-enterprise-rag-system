@@ -12,12 +12,18 @@ import com.nimbusds.jose.jwk.source.ImmutableSecret;
 import com.vhgintelligence.rag.persistence.TenantJdbcExecutor;
 import com.vhgintelligence.rag.support.PostgresBackedTest;
 import com.vhgintelligence.rag.tenant.TenantId;
+import com.vhgintelligence.rag.tenant.TenantIdentityCleanupClient;
+import com.vhgintelligence.rag.tenant.TenantIdentityProvisioningClient;
+import com.vhgintelligence.rag.tenant.TenantIdentityProvisioningException;
 import com.vhgintelligence.rag.tenant.TenantOffboardingJob;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -28,6 +34,7 @@ import org.springframework.security.oauth2.jwt.JwtClaimsSet;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
 import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
 import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 @SpringBootTest(properties = {
@@ -47,6 +54,12 @@ class TenantAdminIntegrationTest extends PostgresBackedTest {
 
     @Autowired
     private TenantOffboardingJob tenantOffboardingJob;
+
+    @MockitoBean
+    private TenantIdentityCleanupClient identityCleanupClient;
+
+    @MockitoBean
+    private TenantIdentityProvisioningClient identityProvisioningClient;
 
     @Test
     void requiresThePlatformAdminRole() throws Exception {
@@ -117,6 +130,152 @@ class TenantAdminIntegrationTest extends PostgresBackedTest {
         mockMvc.perform(get("/api/v1/documents")
                         .header("Authorization", "Bearer " + tenantToken))
                 .andExpect(status().isOk());
+    }
+
+    @Test
+    void createsATenantWithoutCallingAuthServiceWhenNoOnboardingIsRequested() throws Exception {
+        UUID tenantId = UUID.randomUUID();
+        String slug = "plain-" + UUID.randomUUID().toString().substring(0, 8);
+        String admin = token(null, List.of("vhg-platform-admin"));
+
+        mockMvc.perform(post("/api/v1/admin/tenants")
+                        .header("Authorization", "Bearer " + admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(createBody(tenantId, slug)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id").value(tenantId.toString()));
+
+        Mockito.verifyNoInteractions(identityProvisioningClient);
+    }
+
+    @Test
+    void createsATenantWithRolesAndInitialAdminThroughAuthService() throws Exception {
+        UUID tenantId = UUID.randomUUID();
+        String slug = "onboard-" + UUID.randomUUID().toString().substring(0, 8);
+        String admin = token(null, List.of("vhg-platform-admin"));
+        String adminEmail = "owner-" + UUID.randomUUID() + "@example.com";
+        UUID invitationId = UUID.randomUUID();
+        Mockito.when(identityProvisioningClient.provision(Mockito.eq(tenantId), Mockito.any()))
+                .thenReturn(new TenantIdentityProvisioningClient.ProvisionResult(1,
+                        new TenantIdentityProvisioningClient.AdminResult(invitationId, null,
+                                "INVITED", List.of("EDITOR", "TENANT_ADMIN"))));
+
+        String response = mockMvc.perform(post("/api/v1/admin/tenants")
+                        .header("Authorization", "Bearer " + admin)
+                        .header("X-Correlation-Id", "onboard-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(onboardingCreateBody(tenantId, slug, adminEmail, "editor")))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id").value(tenantId.toString()))
+                .andExpect(jsonPath("$.status").value("ACTIVE"))
+                .andReturn().getResponse().getContentAsString();
+        org.assertj.core.api.Assertions.assertThat(response)
+                .doesNotContain("invitationUrl")
+                .doesNotContain("token=");
+
+        ArgumentCaptor<TenantIdentityProvisioningClient.ProvisionRequest> captor =
+                ArgumentCaptor.forClass(TenantIdentityProvisioningClient.ProvisionRequest.class);
+        Mockito.verify(identityProvisioningClient).provision(Mockito.eq(tenantId), captor.capture());
+        TenantIdentityProvisioningClient.ProvisionRequest provisioned = captor.getValue();
+        org.assertj.core.api.Assertions.assertThat(provisioned.roles())
+                .containsExactly(new TenantIdentityProvisioningClient.RoleSpec("editor", "Edit documents"));
+        org.assertj.core.api.Assertions.assertThat(provisioned.initialAdmin().email()).isEqualTo(adminEmail);
+        org.assertj.core.api.Assertions.assertThat(provisioned.initialAdmin().roleNames())
+                .containsExactly("editor");
+        org.assertj.core.api.Assertions.assertThat(auditCount(tenantId, "CREATE")).isEqualTo(1);
+    }
+
+    @Test
+    void retryingAnOnboardingCreateReappliesIdempotentProvisioning() throws Exception {
+        UUID tenantId = UUID.randomUUID();
+        String slug = "retry-onboard-" + UUID.randomUUID().toString().substring(0, 8);
+        String admin = token(null, List.of("vhg-platform-admin"));
+        String body = onboardingCreateBody(tenantId, slug, "owner@example.com", "editor");
+        Mockito.when(identityProvisioningClient.provision(Mockito.eq(tenantId), Mockito.any()))
+                .thenReturn(new TenantIdentityProvisioningClient.ProvisionResult(1,
+                        new TenantIdentityProvisioningClient.AdminResult(UUID.randomUUID(), null,
+                                "INVITED", List.of("EDITOR", "TENANT_ADMIN"))));
+
+        mockMvc.perform(post("/api/v1/admin/tenants")
+                        .header("Authorization", "Bearer " + admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isCreated());
+        mockMvc.perform(post("/api/v1/admin/tenants")
+                        .header("Authorization", "Bearer " + admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id").value(tenantId.toString()));
+
+        Mockito.verify(identityProvisioningClient, Mockito.times(2))
+                .provision(Mockito.eq(tenantId), Mockito.any());
+        org.assertj.core.api.Assertions.assertThat(auditCount(tenantId, "CREATE")).isEqualTo(1);
+    }
+
+    @Test
+    void onboardingFailureRollsBackTenantCreationAndMapsUpstreamErrors() throws Exception {
+        String admin = token(null, List.of("vhg-platform-admin"));
+        Map<Integer, Integer> expectedStatuses = Map.of(
+                400, 400,
+                409, 409,
+                401, 502,
+                403, 502,
+                500, 503,
+                503, 503,
+                0, 503);
+        for (Map.Entry<Integer, Integer> entry : expectedStatuses.entrySet()) {
+            UUID tenantId = UUID.randomUUID();
+            String slug = "failed-" + UUID.randomUUID().toString().substring(0, 8);
+            Mockito.when(identityProvisioningClient.provision(Mockito.eq(tenantId), Mockito.any()))
+                    .thenThrow(new TenantIdentityProvisioningException(entry.getKey(),
+                            "simulated provisioning failure"));
+
+            mockMvc.perform(post("/api/v1/admin/tenants")
+                            .header("Authorization", "Bearer " + admin)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(onboardingCreateBody(tenantId, slug,
+                                    "owner@example.com", "editor")))
+                    .andExpect(status().is(entry.getValue()));
+
+            Integer tenants = jdbcTemplate.queryForObject(
+                    "select count(*) from tenants where id = ? or slug = ?",
+                    Integer.class, tenantId, slug);
+            org.assertj.core.api.Assertions.assertThat(tenants)
+                    .as("tenant row rolled back for upstream status %s", entry.getKey())
+                    .isZero();
+            org.assertj.core.api.Assertions.assertThat(auditCount(tenantId, "CREATE")).isZero();
+        }
+    }
+
+    @Test
+    void rejectsInvalidOnboardingInputBeforeCallingAuthService() throws Exception {
+        UUID tenantId = UUID.randomUUID();
+        String slug = "invalid-" + UUID.randomUUID().toString().substring(0, 8);
+        String admin = token(null, List.of("vhg-platform-admin"));
+
+        mockMvc.perform(post("/api/v1/admin/tenants")
+                        .header("Authorization", "Bearer " + admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"tenantId":"%s","name":"Acme Corporation","slug":"%s",
+                                 "initialAdmin":{"email":"not-an-email"}}
+                                """.formatted(tenantId, slug)))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(post("/api/v1/admin/tenants")
+                        .header("Authorization", "Bearer " + admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"tenantId":"%s","name":"Acme Corporation","slug":"%s",
+                                 "initialRoles":[{"name":"   "}]}
+                                """.formatted(tenantId, slug)))
+                .andExpect(status().isBadRequest());
+
+        Mockito.verifyNoInteractions(identityProvisioningClient);
+        Integer tenants = jdbcTemplate.queryForObject(
+                "select count(*) from tenants where id = ?", Integer.class, tenantId);
+        org.assertj.core.api.Assertions.assertThat(tenants).isZero();
     }
 
     @Test
@@ -240,8 +399,11 @@ class TenantAdminIntegrationTest extends PostgresBackedTest {
                 .andExpect(jsonPath("$.status").value("SUSPENDED"));
         assertThat(auditCount(tenantId, "OFFBOARD_REQUEST")).isEqualTo(1);
 
+        org.mockito.Mockito.when(identityCleanupClient.cleanup(tenantId))
+                .thenReturn(new TenantIdentityCleanupClient.CleanupResult(1, 0, 0, 1, 0));
         tenantOffboardingJob.purgeDueTenants();
 
+        org.mockito.Mockito.verify(identityCleanupClient).cleanup(tenantId);
         mockMvc.perform(get("/api/v1/admin/tenants/" + tenantId)
                         .header("Authorization", "Bearer " + admin))
                 .andExpect(status().isOk())
@@ -299,6 +461,15 @@ class TenantAdminIntegrationTest extends PostgresBackedTest {
         return """
                 {"tenantId":"%s","name":"Acme Corporation","slug":"%s","externalId":"idp-%s"}
                 """.formatted(tenantId, slug, tenantId);
+    }
+
+    private static String onboardingCreateBody(UUID tenantId, String slug, String adminEmail,
+                                               String roleName) {
+        return """
+                {"tenantId":"%s","name":"Acme Corporation","slug":"%s","externalId":"idp-%s",
+                 "initialRoles":[{"name":"%s","description":"Edit documents"}],
+                 "initialAdmin":{"email":"%s","roleNames":["%s"]}}
+                """.formatted(tenantId, slug, tenantId, roleName, adminEmail, roleName);
     }
 
     private static String statusBody(int expectedVersion, String reason) {

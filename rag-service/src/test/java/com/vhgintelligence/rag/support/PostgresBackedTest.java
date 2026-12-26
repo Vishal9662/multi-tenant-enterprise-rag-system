@@ -72,6 +72,10 @@ public abstract class PostgresBackedTest {
         // JWT validation is fail-closed outside dev; tests issue HS256 tokens with these values.
         registry.add("vhg.security.jwt.issuer", () -> "https://issuer.test");
         registry.add("vhg.security.jwt.audience", () -> "vhg-intelligence-api");
+        // Auth-service cleanup client settings; tests that exercise offboarding mock the client.
+        registry.add("vhg.auth-service.base-url", () -> "http://localhost:18083");
+        registry.add("vhg.auth-service.client-id", () -> "vhg-internal-service-test");
+        registry.add("vhg.auth-service.client-secret", () -> "test-only-service-secret");
     }
 
     /**

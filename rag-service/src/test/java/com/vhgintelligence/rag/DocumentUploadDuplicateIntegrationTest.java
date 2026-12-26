@@ -59,8 +59,7 @@ class DocumentUploadDuplicateIntegrationTest extends PostgresBackedTest {
     @Test
     void rejectsDuplicateActiveUploadButAllowsRetryAfterFailure() throws Exception {
         UUID tenantId = registerTenant("upload-" + UUID.randomUUID());
-        provisionMember(tenantId, ROLE);
-        String token = token(tenantId.toString());
+        String token = token(tenantId.toString(), "user-1", List.of(ROLE));
         MockMultipartFile file = new MockMultipartFile("file", "policy.txt",
                 MediaType.TEXT_PLAIN_VALUE, "same content".getBytes(StandardCharsets.UTF_8));
 
@@ -102,93 +101,113 @@ class DocumentUploadDuplicateIntegrationTest extends PostgresBackedTest {
     void allowsSameContentForDifferentTenants() throws Exception {
         UUID tenantA = registerTenant("tenant-a-" + UUID.randomUUID());
         UUID tenantB = registerTenant("tenant-b-" + UUID.randomUUID());
-        provisionMember(tenantA, ROLE);
-        provisionMember(tenantB, ROLE);
         MockMultipartFile file = new MockMultipartFile("file", "policy.txt",
                 MediaType.TEXT_PLAIN_VALUE, "same content".getBytes(StandardCharsets.UTF_8));
 
         mockMvc.perform(multipart("/api/v1/documents").file(file).param("audienceRoles", ROLE)
-                        .header("Authorization", "Bearer " + token(tenantA.toString())))
+                        .header("Authorization", "Bearer " + token(tenantA.toString(), "user-1", List.of(ROLE))))
                 .andExpect(status().isAccepted());
         mockMvc.perform(multipart("/api/v1/documents").file(file).param("audienceRoles", ROLE)
-                        .header("Authorization", "Bearer " + token(tenantB.toString())))
+                        .header("Authorization", "Bearer " + token(tenantB.toString(), "user-1", List.of(ROLE))))
                 .andExpect(status().isAccepted());
     }
 
     @Test
     void deniesDocumentAccessWhenUserLacksAudienceRole() throws Exception {
         UUID tenantId = registerTenant("acl-" + UUID.randomUUID());
-        provisionMember(tenantId, "EMPLOYEE", "user-1");
-        provisionMember(tenantId, "MANAGER", "user-2");
         MockMultipartFile file = new MockMultipartFile("file", "policy.txt",
                 MediaType.TEXT_PLAIN_VALUE, "secret content".getBytes(StandardCharsets.UTF_8));
+        String employeeToken = token(tenantId.toString(), "user-1", List.of("EMPLOYEE"));
+        String managerToken = token(tenantId.toString(), "user-2", List.of("MANAGER"));
 
         String body = mockMvc.perform(multipart("/api/v1/documents").file(file).param("audienceRoles", "EMPLOYEE")
-                        .header("Authorization", "Bearer " + token(tenantId.toString(), "user-1")))
+                        .header("Authorization", "Bearer " + employeeToken))
                 .andExpect(status().isAccepted())
                 .andReturn().getResponse().getContentAsString();
         String documentId = com.jayway.jsonpath.JsonPath.read(body, "$.documentId");
 
-        mockMvc.perform(get("/api/v1/documents").header("Authorization", "Bearer " + token(tenantId.toString(), "user-2")))
+        mockMvc.perform(get("/api/v1/documents").header("Authorization", "Bearer " + managerToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(0));
 
-        mockMvc.perform(get("/api/v1/documents/" + documentId).header("Authorization", "Bearer " + token(tenantId.toString(), "user-2")))
+        mockMvc.perform(get("/api/v1/documents/" + documentId).header("Authorization", "Bearer " + managerToken))
                 .andExpect(status().isNotFound());
 
-        mockMvc.perform(get("/api/v1/documents/" + documentId).header("Authorization", "Bearer " + token(tenantId.toString(), "user-1")))
+        mockMvc.perform(get("/api/v1/documents/" + documentId).header("Authorization", "Bearer " + employeeToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.documentId").value(documentId));
     }
 
-    private void provisionMember(UUID tenantId, String roleName) {
-        provisionMember(tenantId, roleName, "user-1");
+    @Test
+    void uploadStoresCanonicalRoleNamesFromTheClaimWithoutALocalCatalog() throws Exception {
+        UUID tenantId = registerTenant("canonical-" + UUID.randomUUID());
+        MockMultipartFile file = new MockMultipartFile("file", "handbook.txt",
+                MediaType.TEXT_PLAIN_VALUE, "handbook content".getBytes(StandardCharsets.UTF_8));
+        // The role exists only in the validated claim, never in a rag-service catalog.
+        String token = token(tenantId.toString(), "user-1", List.of("custom_role"));
+
+        String body = mockMvc.perform(multipart("/api/v1/documents").file(file)
+                        .param("audienceRoles", " custom_role ")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isAccepted())
+                .andReturn().getResponse().getContentAsString();
+        String documentId = com.jayway.jsonpath.JsonPath.read(body, "$.documentId");
+
+        String storedRole = tenantJdbcExecutor.execute(TenantId.of(tenantId), jdbc ->
+                jdbc.queryForObject("""
+                        select role_name from document_audience_roles
+                         where tenant_id = ? and document_id = ?::uuid
+                        """, String.class, tenantId, documentId));
+        assertThat(storedRole).isEqualTo("CUSTOM_ROLE");
     }
 
-    private void provisionMember(UUID tenantId, String roleName, String subject) {
-        tenantJdbcExecutor.execute(TenantId.of(tenantId), jdbc -> {
-            UUID roleId = jdbc.query("select id from tenant_roles where tenant_id = ? and name = ?", (rs, rn) -> UUID.fromString(rs.getString("id")), tenantId, roleName)
-                    .stream().findFirst().orElseGet(() -> {
-                        UUID id = UUID.randomUUID();
-                        jdbc.update("insert into tenant_roles (id, tenant_id, name, description, created_at, updated_at) values (?,?,?,?, now(), now())",
-                                id, tenantId, roleName, "test");
-                        return id;
-                    });
-            UUID memberId = jdbc.query("select id from tenant_members where tenant_id = ? and issuer = ? and subject = ?",
-                    (rs, rn) -> UUID.fromString(rs.getString("id")), tenantId, "https://issuer.test", subject)
-                    .stream().findFirst().orElseGet(() -> {
-                        UUID id = UUID.randomUUID();
-                        jdbc.update("insert into tenant_members (id, tenant_id, issuer, subject, email, display_name, status, created_at, updated_at, created_by, updated_by) values (?,?,?,?,?,?, 'ACTIVE', now(), now(), 'test','test')",
-                                id, tenantId, "https://issuer.test", subject, subject + "@test.local", subject);
-                        return id;
-                    });
-            int exists = jdbc.queryForObject("select count(*) from tenant_member_roles where tenant_id=? and member_id=? and role_id=?", Integer.class, tenantId, memberId, roleId);
-            if (exists == 0) {
-                jdbc.update("insert into tenant_member_roles (tenant_id, member_id, role_id, created_at, created_by) values (?,?,?, now(), 'test')",
-                        tenantId, memberId, roleId);
-            }
-            return null;
-        });
+    @Test
+    void uploadRejectsAudienceRolesNotHeldInTheClaim() throws Exception {
+        UUID tenantId = registerTenant("reject-" + UUID.randomUUID());
+        MockMultipartFile file = new MockMultipartFile("file", "secret.txt",
+                MediaType.TEXT_PLAIN_VALUE, "secret content".getBytes(StandardCharsets.UTF_8));
+
+        mockMvc.perform(multipart("/api/v1/documents").file(file).param("audienceRoles", "MANAGER")
+                        .header("Authorization", "Bearer " + token(tenantId.toString(), "user-1", List.of("EMPLOYEE"))))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(multipart("/api/v1/documents").file(file).param("audienceRoles", "EMPLOYEE")
+                        .header("Authorization", "Bearer " + token(tenantId.toString(), "user-1", null)))
+                .andExpect(status().isForbidden());
+
+        Integer documents = tenantJdbcExecutor.execute(TenantId.of(tenantId), jdbc ->
+                jdbc.queryForObject("select count(*) from documents where tenant_id = ?", Integer.class, tenantId));
+        Integer audiences = tenantJdbcExecutor.execute(TenantId.of(tenantId), jdbc ->
+                jdbc.queryForObject("select count(*) from document_audience_roles where tenant_id = ?",
+                        Integer.class, tenantId));
+        assertThat(documents).isZero();
+        assertThat(audiences).isZero();
     }
 
     private static String token(String tenantClaim) {
-        return token(tenantClaim, "user-1");
+        return token(tenantClaim, "user-1", List.of(ROLE));
     }
 
     private static String token(String tenantClaim, String subject) {
-        JwtClaimsSet claims = JwtClaimsSet.builder()
+        return token(tenantClaim, subject, List.of(ROLE));
+    }
+
+    private static String token(String tenantClaim, String subject, List<String> tenantRoles) {
+        JwtClaimsSet.Builder claims = JwtClaimsSet.builder()
                 .issuer("https://issuer.test")
                 .audience(List.of("vhg-intelligence-api"))
                 .subject(subject)
                 .issuedAt(Instant.now().minusSeconds(60))
                 .expiresAt(Instant.now().plusSeconds(300))
                 .claim("tenant_id", tenantClaim)
-                .claim("roles", List.of("tenant-user"))
-                .build();
+                .claim("roles", List.of("tenant-user"));
+        if (tenantRoles != null) {
+            claims.claim("tenant_roles", tenantRoles);
+        }
         JwtEncoder encoder = new NimbusJwtEncoder(
                 new ImmutableSecret<>(SECRET.getBytes(StandardCharsets.UTF_8)));
         JwsHeader header = JwsHeader.with(MacAlgorithm.HS256).build();
-        return encoder.encode(JwtEncoderParameters.from(header, claims)).getTokenValue();
+        return encoder.encode(JwtEncoderParameters.from(header, claims.build())).getTokenValue();
     }
 }
 

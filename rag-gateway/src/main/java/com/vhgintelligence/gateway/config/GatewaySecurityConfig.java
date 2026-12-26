@@ -7,6 +7,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.config.annotation.web.reactive.EnableWebFluxSecurity;
@@ -52,11 +53,12 @@ public class GatewaySecurityConfig {
         loginSuccessHandler.setRequestCache(NoOpServerRequestCache.getInstance());
         authenticationConverter.setJwtGrantedAuthoritiesConverter(
                 new JwtRoleAuthoritiesConverter(adminProperties.roleClaim()));
-        log.info("Configuring BFF edge security: public paths include auth protocol and /bff/csrf; "
-                        + "admin paths require authentication and the downstream service re-checks role={} "
-                        + "from claim={}; corsOrigins={}; all other exchanges require a valid session or bearer "
-                        + "token; CSRF protects browser API writes; login success returns to uiBaseUrl={}",
-                adminProperties.role(), adminProperties.roleClaim(), corsProperties.allowedOrigins(),
+        log.info("Configuring BFF edge security: public paths include auth protocol, /bff/csrf, "
+                        + "and invitation acceptance; admin paths require authority={} from claim={} "
+                        + "(Bearer claim or OIDC session authority), and the downstream service re-checks the "
+                        + "relayed JWT; corsOrigins={}; all other exchanges require a valid session or bearer "
+                        + "token; CSRF protects cookie-backed browser writes (Bearer writes exempt); login success returns to uiBaseUrl={}",
+                adminProperties.requiredAuthority(), adminProperties.roleClaim(), corsProperties.allowedOrigins(),
                 bffProperties.uiBaseUrl());
         http
                 .cors(cors -> cors.configurationSource(corsConfigurationSource(corsProperties)))
@@ -71,11 +73,14 @@ public class GatewaySecurityConfig {
                         .pathMatchers("/actuator/health/**", "/actuator/info").permitAll()
                         .pathMatchers("/.well-known/openid-configuration", "/oauth2/**", "/userinfo").permitAll()
                         .pathMatchers("/login", "/login/oauth2/code/**", "/oauth2/authorization/**", "/bff/csrf").permitAll()
-                        .pathMatchers("/api/v1/auth/register", "/api/v1/auth/forgot-password", "/api/v1/auth/reset-password", "/api/v1/auth/logout", "/api/v1/auth/invitations/accept").permitAll()
+                        // Only the invitation acceptance endpoint exists in auth-service; every
+                        // other auth API path (including unimplemented ones) requires a token.
+                        .pathMatchers("/api/v1/auth/invitations/accept").permitAll()
                         .pathMatchers("/api/v1/auth/**").authenticated()
-                        // The downstream admin service enforces the same role against the relayed VHG JWT.
-                        // OAuth2 browser sessions do not expose access-token claims as Spring authorities.
-                        .pathMatchers("/api/v1/admin/**").authenticated()
+                        // Edge guard: Bearer JWTs map the role claim through JwtRoleAuthoritiesConverter;
+                        // OIDC browser sessions receive the same authorities from AdminAwareOidcUserService
+                        // at login. The downstream service still re-validates the relayed JWT.
+                        .pathMatchers("/api/v1/admin/**").hasAuthority(adminProperties.requiredAuthority())
                         .anyExchange().authenticated())
                 .exceptionHandling(exceptions -> exceptions.authenticationEntryPoint(
                         new HttpStatusServerEntryPoint(HttpStatus.UNAUTHORIZED)))
@@ -95,13 +100,23 @@ public class GatewaySecurityConfig {
         return http.build();
     }
 
+    /**
+     * CSRF is required only for writes that rely on the browser's session cookie. A request that
+     * carries a Bearer token authenticates via {@code oauth2ResourceServer} instead, so cookie CSRF
+     * does not apply; an absent/invalid token is still rejected by the resource-server filter.
+     * Custom headers cannot be set by a cross-origin simple request, so this does not weaken the
+     * browser defense.
+     */
     static ServerWebExchangeMatcher browserWriteMatcher() {
         Set<String> safeMethods = Set.of("GET", "HEAD", "OPTIONS", "TRACE");
         return exchange -> {
             String path = exchange.getRequest().getPath().value();
             String method = exchange.getRequest().getMethod().name();
             boolean browserApi = path.startsWith("/api/") || path.startsWith("/bff/");
-            return browserApi && !safeMethods.contains(method)
+            String authorization = exchange.getRequest().getHeaders().getFirst(HttpHeaders.AUTHORIZATION);
+            boolean bearerWrite = authorization != null
+                    && authorization.regionMatches(true, 0, "Bearer ", 0, "Bearer ".length());
+            return browserApi && !safeMethods.contains(method) && !bearerWrite
                     ? ServerWebExchangeMatcher.MatchResult.match()
                     : ServerWebExchangeMatcher.MatchResult.notMatch();
         };

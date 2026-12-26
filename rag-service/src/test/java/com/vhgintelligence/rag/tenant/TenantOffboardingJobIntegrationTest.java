@@ -1,9 +1,12 @@
 package com.vhgintelligence.rag.tenant;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import com.vhgintelligence.rag.persistence.TenantJdbcExecutor;
 import com.vhgintelligence.rag.persistence.TenantRepository;
@@ -31,6 +34,9 @@ class TenantOffboardingJobIntegrationTest extends PostgresBackedTest {
     @MockitoBean
     private DocumentObjectStore objectStore;
 
+    @MockitoBean
+    private TenantIdentityCleanupClient identityCleanupClient;
+
     @Autowired
     private TenantOffboardingJob tenantOffboardingJob;
 
@@ -49,21 +55,13 @@ class TenantOffboardingJobIntegrationTest extends PostgresBackedTest {
         assertThat(tenantRepository.requestOffboarding(jdbcTemplate, tenantId, 0,
                 "retention expired", "corr-job-1", "test-admin")).isEqualTo(1);
         tenantJdbcExecutor.execute(TenantId.of(tenantId), jdbc -> {
-            UUID roleId = UUID.randomUUID();
-            UUID memberId = UUID.randomUUID();
-            jdbc.update("insert into tenant_roles (id, tenant_id, name, description, created_at, updated_at) values (?,?,?,?, now(), now())",
-                    roleId, tenantId, "EMPLOYEE", "test");
-            jdbc.update("insert into tenant_members (id, tenant_id, issuer, subject, email, display_name, status, created_at, updated_at, created_by, updated_by) values (?,?,?,?,?,?, 'ACTIVE', now(), now(), 'test','test')",
-                    memberId, tenantId, "https://issuer.test", "user-1", "u1@test.local", "User 1");
-            jdbc.update("insert into tenant_member_roles (tenant_id, member_id, role_id, created_at, created_by) values (?,?,?, now(), 'test')",
-                    tenantId, memberId, roleId);
             jdbc.update("""
                     insert into documents
                         (id, tenant_id, filename, content_type, size_bytes, status, storage_key)
                     values (?, ?, 'policy.txt', 'text/plain', 5, 'READY', ?)
                     """, documentId, tenantId, storageKey);
-            jdbc.update("insert into document_audience_roles (tenant_id, document_id, role_id, created_at, created_by) values (?,?,?, now(), 'test')",
-                    tenantId, documentId, roleId);
+            jdbc.update("insert into document_audience_roles (tenant_id, document_id, role_name, created_at, created_by) values (?,?,'EMPLOYEE', now(), 'test')",
+                    tenantId, documentId);
             jdbc.update("""
                     insert into chunks (id, tenant_id, document_id, chunk_index, content)
                     values (?, ?, ?, 0, 'chunk text')
@@ -85,8 +83,11 @@ class TenantOffboardingJobIntegrationTest extends PostgresBackedTest {
         assertThat(suspended.lastPurgeError()).contains("object storage down");
         assertThat(suspended.offboardNextAttemptAt()).isAfter(Instant.now());
         assertThat(tenantScopedCount(tenantId, "documents")).isEqualTo(1);
+        verify(identityCleanupClient, never()).cleanup(any());
 
         reset(objectStore);
+        when(identityCleanupClient.cleanup(tenantId))
+                .thenReturn(new TenantIdentityCleanupClient.CleanupResult(1, 0, 0, 0, 0));
         jdbcTemplate.update("update tenants set offboard_next_attempt_at = now() where id = ?",
                 tenantId);
         tenantOffboardingJob.purgeDueTenants();
@@ -95,16 +96,56 @@ class TenantOffboardingJobIntegrationTest extends PostgresBackedTest {
         assertThat(deleted.status()).isEqualTo(TenantStatus.DELETED);
         assertThat(deleted.deletedAt()).isNotNull();
         verify(objectStore).delete(storageKey);
+        verify(identityCleanupClient).cleanup(tenantId);
         assertThat(tenantScopedCount(tenantId, "documents")).isZero();
         assertThat(tenantScopedCount(tenantId, "chunks")).isZero();
         assertThat(tenantScopedCount(tenantId, "outbox_events")).isZero();
         assertThat(tenantScopedCount(tenantId, "document_audience_roles")).isZero();
-        assertThat(tenantScopedCount(tenantId, "tenant_member_roles")).isZero();
-        assertThat(tenantScopedCount(tenantId, "tenant_members")).isZero();
-        assertThat(tenantScopedCount(tenantId, "tenant_roles")).isZero();
         assertThat(auditCount(tenantId, "OFFBOARD_COMPLETE")).isEqualTo(1);
 
         tenantOffboardingJob.purgeDueTenants();
+        assertThat(auditCount(tenantId, "OFFBOARD_COMPLETE")).isEqualTo(1);
+    }
+
+    @Test
+    void retriesWhenAuthServiceCleanupFailsWithoutMarkingTenantDeleted() {
+        UUID tenantId = registerTenant("purge-auth-" + UUID.randomUUID());
+        UUID documentId = UUID.randomUUID();
+        String storageKey = "tenants/" + tenantId + "/documents/" + documentId + "/original";
+        assertThat(tenantRepository.requestOffboarding(jdbcTemplate, tenantId, 0,
+                "contract ended", "corr-job-auth", "test-admin")).isEqualTo(1);
+        tenantJdbcExecutor.execute(TenantId.of(tenantId), jdbc -> {
+            jdbc.update("""
+                    insert into documents
+                        (id, tenant_id, filename, content_type, size_bytes, status, storage_key)
+                    values (?, ?, 'policy.txt', 'text/plain', 5, 'READY', ?)
+                    """, documentId, tenantId, storageKey);
+            return null;
+        });
+        when(identityCleanupClient.cleanup(tenantId))
+                .thenThrow(new IllegalStateException("auth-service unavailable"));
+
+        tenantOffboardingJob.purgeDueTenants();
+
+        TenantRecord suspended = reload(tenantId);
+        assertThat(suspended.status()).isEqualTo(TenantStatus.SUSPENDED);
+        assertThat(suspended.offboardAttempts()).isEqualTo(1);
+        assertThat(suspended.lastPurgeError()).contains("auth-service unavailable");
+        assertThat(suspended.offboardNextAttemptAt()).isAfter(Instant.now());
+        assertThat(tenantScopedCount(tenantId, "documents")).isEqualTo(1);
+        assertThat(auditCount(tenantId, "OFFBOARD_COMPLETE")).isZero();
+
+        reset(identityCleanupClient);
+        when(identityCleanupClient.cleanup(tenantId))
+                .thenReturn(new TenantIdentityCleanupClient.CleanupResult(2, 1, 1, 3, 1));
+        jdbcTemplate.update("update tenants set offboard_next_attempt_at = now() where id = ?",
+                tenantId);
+        tenantOffboardingJob.purgeDueTenants();
+
+        TenantRecord deleted = reload(tenantId);
+        assertThat(deleted.status()).isEqualTo(TenantStatus.DELETED);
+        verify(identityCleanupClient).cleanup(tenantId);
+        assertThat(tenantScopedCount(tenantId, "documents")).isZero();
         assertThat(auditCount(tenantId, "OFFBOARD_COMPLETE")).isEqualTo(1);
     }
 

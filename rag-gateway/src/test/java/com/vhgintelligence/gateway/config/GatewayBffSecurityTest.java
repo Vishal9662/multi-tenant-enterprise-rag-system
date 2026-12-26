@@ -22,6 +22,18 @@ class GatewayBffSecurityTest {
         assertThat(matches(MockServerHttpRequest.post("/login").build())).isFalse();
     }
 
+    @Test
+    void csrfMatcherExemptsBearerWritesButNotCookieSessionWrites() {
+        assertThat(matches(MockServerHttpRequest.post("/api/v1/rag/documents")
+                .header("Authorization", "Bearer token").build())).isFalse();
+        assertThat(matches(MockServerHttpRequest.delete("/api/v1/rag/documents/123")
+                .header("Authorization", "bearer token").build())).isFalse();
+        assertThat(matches(MockServerHttpRequest.post("/api/v1/rag/documents")
+                .header("Authorization", "Basic abc").build())).isTrue();
+        assertThat(matches(MockServerHttpRequest.post("/api/v1/rag/documents")
+                .header("Cookie", "VHGSESSION=abc").build())).isTrue();
+    }
+
     private static boolean matches(MockServerHttpRequest request) {
         return GatewaySecurityConfig.browserWriteMatcher()
                 .matches(MockServerWebExchange.from(request))

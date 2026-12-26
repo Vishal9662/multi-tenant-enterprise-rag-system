@@ -37,6 +37,8 @@ public abstract class AuthIntegrationTest {
         registry.add("vhg.auth.signing-key", () -> SIGNING_KEY);
         registry.add("vhg.auth.client-id", () -> "vhg-ui-test");
         registry.add("vhg.auth.client-secret", () -> "test-only-client-secret");
+        registry.add("vhg.auth.service-client-id", () -> "vhg-internal-service-test");
+        registry.add("vhg.auth.service-client-secret", () -> "test-only-service-secret");
         registry.add("vhg.auth.redirect-uris", () -> "http://localhost:4200/callback");
         registry.add("vhg.auth.invitation.from", () -> "invites@example.test");
         registry.add("vhg.auth.invitation.ttl", () -> "48h");

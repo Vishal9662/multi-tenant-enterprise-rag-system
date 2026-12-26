@@ -68,6 +68,8 @@ services:
       VHG_AUTH_SIGNING_KEY_ID: ${VHG_AUTH_SIGNING_KEY_ID:-vhg-auth-local-1}
       VHG_AUTH_CLIENT_ID: ${VHG_AUTH_CLIENT_ID:-vhg-ui}
       VHG_AUTH_CLIENT_SECRET: ${VHG_AUTH_CLIENT_SECRET:-vhg-local-client-secret-change-me}
+      VHG_AUTH_SERVICE_CLIENT_ID: ${VHG_AUTH_SERVICE_CLIENT_ID:-vhg-internal-service}
+      VHG_AUTH_SERVICE_CLIENT_SECRET: ${VHG_AUTH_SERVICE_CLIENT_SECRET:-vhg-local-internal-service-secret-change-me}
       VHG_AUTH_REDIRECT_URIS: ${VHG_AUTH_REDIRECT_URIS:-http://localhost:8080/login/oauth2/code/vhg}
       VHG_UI_BASE_URL: ${VHG_UI_ORIGIN:-http://localhost:4200}
       SPRING_MAIL_HOST: ${VHG_SMTP_HOST:-mailpit}
@@ -181,6 +183,9 @@ services:
       VHG_JWT_AUDIENCE: ${VHG_JWT_AUDIENCE:-vhg-intelligence-api}
       VHG_GROQ_API_KEY: ${VHG_GROQ_API_KEY:-}
       VHG_EMBEDDING_API_KEY: ${VHG_EMBEDDING_API_KEY:-replace-with-voyage-api-key}
+      VHG_AUTH_SERVICE_URL: http://auth-service:8083
+      VHG_AUTH_SERVICE_CLIENT_ID: ${VHG_AUTH_SERVICE_CLIENT_ID:-vhg-internal-service}
+      VHG_AUTH_SERVICE_CLIENT_SECRET: ${VHG_AUTH_SERVICE_CLIENT_SECRET:-vhg-local-internal-service-secret-change-me}
       VHG_OUTBOX_PUBLISHER_ENABLED: ${VHG_OUTBOX_PUBLISHER_ENABLED:-true}
     ports:
       - "${VHG_RAG_SERVICE_PORT:-8081}:8081"
