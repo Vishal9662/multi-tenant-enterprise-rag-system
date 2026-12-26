@@ -9,12 +9,13 @@ The product is being developed as a secure workspace for multiple organizations.
 The Angular application currently includes:
 
 - OIDC sign-in through the VHG gateway, with server-managed browser sessions.
-- A workspace overview and document library for listing, uploading, and deleting documents.
-- Explicit role audiences on upload, so tenant users only see documents they are authorized to access.
-- An administrator invitation flow for selecting an active tenant and assigning tenant roles.
-- Visible sign-out controls across screen sizes.
+- A workspace overview and tenant selector for users with multiple active memberships.
+- Tenant onboarding for platform admins, including initial roles and an invitation for the first tenant admin.
+- Member and role administration for platform admins and tenant admins.
+- A document library for listing, uploading, and deleting documents, with explicit role audiences and processing status.
+- Single-turn chat with numbered source excerpts, loading/error states, and tenant-scoped access.
 
-The backend supports tenant-scoped document processing and role-filtered chat retrieval with source references. The chat experience and broader platform-administration screens are still in development. The local invitation email flow has been verified with Mailpit; production email requires a configured SMTP provider and verified sender domain.
+Chat messages remain in browser memory for the current page and are cleared when the active tenant changes; conversation history and streaming are not implemented. Platform-admin suspend, restore, and offboard screens are also still in development. The local invitation email flow has been verified with Mailpit; production email requires a configured SMTP provider and verified sender domain.
 
 ## Product capabilities
 
@@ -22,7 +23,7 @@ The backend supports tenant-scoped document processing and role-filtered chat re
 - **Role-aware knowledge:** Documents carry an explicit audience of tenant roles. Document APIs and chat retrieval enforce those grants.
 - **Traceable answers:** Chat searches authorized document chunks and returns source references with generated answers.
 - **Document lifecycle:** Uploads move through asynchronous extraction, chunking, embedding, and readiness states. Users can monitor status and remove documents.
-- **Tenant administration:** Backend workflows support tenant lifecycle operations with audit and offboarding data purge. The full administration experience is still being built in the UI.
+- **Tenant administration:** The UI supports tenant creation with initial roles and admin invitation, plus member and role management. Backend suspend, restore, audit, and offboarding/purge workflows exist; their platform-admin UI screens remain in progress.
 - **Operational controls:** Processing uses retries, leases, dead-letter routing, and metrics to make failures observable and recoverable.
 
 ## Vision
@@ -34,7 +35,10 @@ Make organizational knowledge accessible at the moment people need it while pres
 ```mermaid
 flowchart LR
     Client[Web or API client] --> Gateway[API Gateway]
+    Gateway <--> Auth[Auth Service\nOIDC and tenant identity]
+    Gateway --> Redis[(Redis BFF sessions)]
     Gateway --> Service[RAG Service]
+    Auth --> AuthDB[(PostgreSQL auth schema)]
     Service --> DB[(PostgreSQL + pgvector)]
     Service --> Objects[(S3-compatible object storage)]
     Service --> Outbox[Transactional outbox]
@@ -61,19 +65,18 @@ sequenceDiagram
     participant Registry as Tenant registry
     participant DB as PostgreSQL with RLS
 
-    User->>Gateway: API request + bearer token
+    User->>Gateway: API request + HttpOnly session cookie
+    Gateway->>Gateway: Resolve BFF session and access token
     Gateway->>Gateway: Validate token signature and claims
     Note over Gateway: Admin routes also require the configured platform-admin role
-    Gateway->>Service: Forward request and remove client tenant header
+    Gateway->>Service: Forward request + access token; remove client tenant header
     Service->>Service: Independently validate bearer token
-    Service->>Service: Read tenant_id from token and establish request context
+    Service->>Service: Read tenant_id and tenant_roles from validated token claims
     Service->>Registry: Require tenant status ACTIVE
     Registry-->>Service: Tenant is active
     Service->>DB: Open tenant-scoped transaction
     Note over DB: SET LOCAL app.tenant_id, so RLS limits visible rows
-    Service->>DB: Resolve member roles from token issuer + subject
-    DB-->>Service: Effective tenant roles
-    Service->>DB: Apply role and document-audience checks
+    Service->>DB: Apply claim roles to document-audience checks
     DB-->>Service: Authorized result
     Service-->>Gateway: API response
     Gateway-->>User: Response
@@ -97,9 +100,8 @@ sequenceDiagram
 
     User->>Gateway: Upload file + audienceRoles
     Gateway->>Service: Authenticated upload
-    Service->>DB: Validate requested audience roles
-    DB-->>Service: Grantable roles
-    Service->>DB: Insert UPLOADING metadata and audience roles
+    Service->>Service: Validate audience roles against the caller's tenant_roles claim
+    Service->>DB: Insert UPLOADING metadata and audience role names
     Service->>Store: Save original document
     Service->>DB: Transaction: mark STORED + insert DOCUMENT_STORED outbox event
     Service-->>User: Accepted with document ID and status
@@ -149,10 +151,9 @@ sequenceDiagram
     participant Embed as Voyage AI
     participant LLM as Groq Chat Completions
 
-    User->>Gateway: Chat question + bearer token
-    Gateway->>Service: Forward authenticated request
-    Service->>DB: Resolve caller's active tenant roles
-    DB-->>Service: Effective roles
+    User->>Gateway: Chat question + HttpOnly session cookie
+    Gateway->>Service: Forward authenticated request + access token
+    Service->>Service: Read tenant_id and tenant_roles from validated token claims
     Service->>LLM: Start chat turn and determine whether retrieval is needed
     alt Direct response needs no document search
         LLM-->>Service: Direct answer
@@ -181,7 +182,7 @@ The query path filters by tenant and the caller's effective roles before selecte
 3. The document state and ingestion event are written together; the event relay publishes to Kafka.
 4. The worker claims the document, extracts supported content, creates bounded overlapping chunks, and requests embeddings.
 5. The worker validates the embedding response and atomically replaces chunks before marking the document ready. Failed processing retains the original and the last successfully indexed chunks.
-6. On a chat request, the service resolves the caller's tenant roles, searches only authorized chunks, and returns a grounded answer with source references.
+6. On a chat request, the service reads the caller's tenant and roles from validated token claims, searches only authorized chunks, and returns an answer with source references.
 
 ## Security and reliability
 
@@ -202,7 +203,7 @@ The query path filters by tenant and the caller's effective roles before selecte
 | Language and runtime | Java 21 |
 | Application framework | Spring Boot 4.1.1, Spring Cloud 2025.1.3 |
 | API gateway | Spring Cloud Gateway WebFlux |
-| Authentication | Spring Security OAuth2 Resource Server with JWT |
+| Authentication | OIDC/OAuth2 auth service; gateway and APIs validate JWTs |
 | Messaging | Apache Kafka with a PostgreSQL transactional outbox |
 | Persistence and vector search | PostgreSQL 17, pgvector, Flyway |
 | Original document storage | S3 API via AWS SDK for Java 2.x; SeaweedFS locally |
@@ -218,23 +219,44 @@ Requirements: Java 21, Docker with Compose, and the provider credentials configu
 
 ```powershell
 Copy-Item .env.example .env
-docker compose up -d postgres seaweedfs kafka
+docker compose up -d postgres seaweedfs kafka redis mailpit
 .\mvnw.cmd clean verify
 ```
 
 Start each application in a separate terminal:
 
 ```powershell
+.\mvnw.cmd -pl auth-service spring-boot:run -Dspring-boot.run.profiles=dev
 .\mvnw.cmd -pl rag-service spring-boot:run -Dspring-boot.run.profiles=dev
-.\mvnw.cmd -pl rag-gateway spring-boot:run
+.\mvnw.cmd -pl rag-gateway spring-boot:run -Dspring-boot.run.profiles=dev
 .\mvnw.cmd -pl ingestion-worker spring-boot:run
 ```
 
 The worker and chat service use Voyage embeddings by default. For Compose, set `VHG_EMBEDDING_API_KEY` and `VHG_GROQ_API_KEY` in `.env`; for Maven-launched applications, set them in the process environment. JWT verification uses the configured issuer JWKS endpoint; the `dev` service profile supports local development configuration.
 
+### Angular UI
+
+After the local auth service, RAG service, and gateway are running, start the UI in another terminal. The development proxy forwards API and OIDC requests to the gateway on port 8080.
+
+```powershell
+cd vhg-ui
+npm.cmd ci
+npm.cmd start
+```
+
+Open `http://localhost:4200`. To run the UI component tests and production build:
+
+```powershell
+npm.cmd test -- --watch=false
+npm.cmd run build
+```
+
 ## Project layout
 
 ```text
+vhg-ui/            Angular workspace: login, tenant onboarding, members, documents, and chat
+  src/app/components/ Feature-organized standalone Angular components
+auth-service/      OIDC login, invitations, tenant memberships, and role administration
 rag-gateway/       Authenticated API gateway
 rag-service/       Tenant, document, authorization, chat, and retrieval APIs
 ingestion-worker/  Asynchronous Kafka document processor
