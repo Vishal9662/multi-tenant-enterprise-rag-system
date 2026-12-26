@@ -2,15 +2,14 @@ package com.vhgintelligence.rag.service;
 
 import com.vhgintelligence.rag.dto.DocumentDetailsResponse;
 import com.vhgintelligence.rag.dto.IngestionResponse;
+import com.vhgintelligence.rag.persistence.DocumentAudienceRepository;
 import com.vhgintelligence.rag.persistence.DocumentRecord;
 import com.vhgintelligence.rag.persistence.DocumentRepository;
 import com.vhgintelligence.rag.persistence.DocumentStatus;
 import com.vhgintelligence.rag.persistence.OutboxRepository;
-import com.vhgintelligence.rag.persistence.TenantAuthorizationRepository;
 import com.vhgintelligence.rag.persistence.TenantJdbcExecutor;
 import com.vhgintelligence.rag.storage.DocumentObjectStore;
 import com.vhgintelligence.rag.tenant.TenantId;
-import com.vhgintelligence.rag.tenant.TenantRoleRecord;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.security.MessageDigest;
@@ -41,23 +40,23 @@ public class DocumentService {
     private final DocumentObjectStore objectStore;
     private final OutboxRepository outboxRepository;
     private final TenantAuthorizationService authorizationService;
-    private final TenantAuthorizationRepository authorizationRepository;
+    private final DocumentAudienceRepository audienceRepository;
 
     public DocumentService(TenantJdbcExecutor tenantJdbcExecutor,
                            DocumentRepository documentRepository,
                            DocumentObjectStore objectStore,
                            OutboxRepository outboxRepository,
                            TenantAuthorizationService authorizationService,
-                           TenantAuthorizationRepository authorizationRepository) {
+                           DocumentAudienceRepository audienceRepository) {
         this.tenantJdbcExecutor = tenantJdbcExecutor;
         this.documentRepository = documentRepository;
         this.objectStore = objectStore;
         this.outboxRepository = outboxRepository;
         this.authorizationService = authorizationService;
-        this.authorizationRepository = authorizationRepository;
+        this.audienceRepository = audienceRepository;
     }
 
-    public IngestionResponse upload(TenantId tenantId, String issuer, String subject, List<String> tokenTenantRoles, String actor,
+    public IngestionResponse upload(TenantId tenantId, List<String> tokenTenantRoles, String actor,
                                     MultipartFile file, List<String> audienceRoles) {
         if (file == null || file.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A non-empty file is required");
@@ -66,7 +65,8 @@ public class DocumentService {
         if (filename == null || filename.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A filename is required");
         }
-        List<TenantRoleRecord> grantRoles = authorizationService.resolveGrantableRoles(tenantId, issuer, subject, audienceRoles, tokenTenantRoles);
+        List<String> grantRoles = authorizationService.resolveGrantableRoles(
+                tenantId, tokenTenantRoles, audienceRoles);
 
         byte[] content = readContent(file);
         String contentSha256 = sha256(content);
@@ -81,8 +81,7 @@ public class DocumentService {
         try {
             tenantJdbcExecutor.execute(tenantId, jdbc -> {
                 documentRepository.insert(jdbc, document);
-                authorizationRepository.insertDocumentAudienceRoles(jdbc, tenantId.value(), documentId,
-                        grantRoles.stream().map(TenantRoleRecord::id).toList(), actor);
+                audienceRepository.insertRoles(jdbc, tenantId.value(), documentId, grantRoles, actor);
                 return null;
             });
         } catch (DataIntegrityViolationException ex) {
@@ -146,8 +145,8 @@ public class DocumentService {
         return new IngestionResponse(documentId, filename, file.getSize(), DocumentStatus.STORED.name());
     }
 
-    public List<DocumentDetailsResponse> listDocuments(TenantId tenantId, String issuer, String subject, List<String> tokenTenantRoles) {
-        List<String> roles = authorizationService.effectiveRoles(tenantId, issuer, subject, tokenTenantRoles);
+    public List<DocumentDetailsResponse> listDocuments(TenantId tenantId, List<String> tokenTenantRoles) {
+        List<String> roles = authorizationService.effectiveRoles(tenantId, tokenTenantRoles);
         List<DocumentDetailsResponse> documents = tenantJdbcExecutor.execute(tenantId,
                 jdbc -> documentRepository.findAllForUser(jdbc, tenantId.value(), roles).stream()
                         .map(this::details)
@@ -156,8 +155,8 @@ public class DocumentService {
         return documents;
     }
 
-    public DocumentDetailsResponse get(TenantId tenantId, String issuer, String subject, List<String> tokenTenantRoles, UUID documentId) {
-        List<String> roles = authorizationService.effectiveRoles(tenantId, issuer, subject, tokenTenantRoles);
+    public DocumentDetailsResponse get(TenantId tenantId, List<String> tokenTenantRoles, UUID documentId) {
+        List<String> roles = authorizationService.effectiveRoles(tenantId, tokenTenantRoles);
         DocumentRecord document = tenantJdbcExecutor.execute(tenantId,
                 jdbc -> documentRepository.findByIdForUser(jdbc, tenantId.value(), documentId, roles)
                         .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Document not found")));
@@ -165,8 +164,8 @@ public class DocumentService {
         return details(document);
     }
 
-    public IngestionResponse delete(TenantId tenantId, String issuer, String subject, List<String> tokenTenantRoles, UUID documentId) {
-        List<String> roles = authorizationService.effectiveRoles(tenantId, issuer, subject, tokenTenantRoles);
+    public IngestionResponse delete(TenantId tenantId, List<String> tokenTenantRoles, UUID documentId) {
+        List<String> roles = authorizationService.effectiveRoles(tenantId, tokenTenantRoles);
         DocumentRecord document = tenantJdbcExecutor.execute(tenantId,
                 jdbc -> documentRepository.findByIdForUser(jdbc, tenantId.value(), documentId, roles)
                         .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Document not found")));

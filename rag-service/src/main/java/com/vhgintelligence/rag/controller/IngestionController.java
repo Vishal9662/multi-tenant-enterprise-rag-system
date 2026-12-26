@@ -42,14 +42,14 @@ public class IngestionController {
         TenantId tenantId = TenantContext.require();
         log.info("Document upload received: tenantId={} sizeBytes={} audienceRoleCount={}", tenantId, file.getSize(), audienceRoles == null ? 0 : audienceRoles.size());
         return ResponseEntity.status(HttpStatus.ACCEPTED)
-                .body(documentService.upload(tenantId, iss(jwt), jwt.getSubject(), jwt.getClaimAsStringList("tenant_roles"), actor(jwt), file, audienceRoles));
+                .body(documentService.upload(tenantId, jwt.getClaimAsStringList("tenant_roles"), actor(jwt), file, audienceRoles));
     }
 
     @GetMapping("/documents")
     public List<DocumentDetailsResponse> listDocuments(@AuthenticationPrincipal Jwt jwt) {
         TenantId tenantId = TenantContext.require();
         log.info("Document list requested: tenantId={}", tenantId);
-        return documentService.listDocuments(tenantId, iss(jwt), jwt.getSubject(), jwt.getClaimAsStringList("tenant_roles"));
+        return documentService.listDocuments(tenantId, jwt.getClaimAsStringList("tenant_roles"));
     }
 
     @GetMapping("/documents/{documentId}")
@@ -57,19 +57,14 @@ public class IngestionController {
                                                                             @AuthenticationPrincipal Jwt jwt) {
         TenantId tenantId = TenantContext.require();
         log.info("Document details requested: tenantId={} documentId={}", tenantId, documentId);
-        return documentService.get(tenantId, iss(jwt), jwt.getSubject(), jwt.getClaimAsStringList("tenant_roles"), documentId);
+        return documentService.get(tenantId, jwt.getClaimAsStringList("tenant_roles"), documentId);
     }
 
     @DeleteMapping("/documents/{documentId}")
     public IngestionResponse deleteDocument(@PathVariable UUID documentId, @AuthenticationPrincipal Jwt jwt) {
         TenantId tenantId = TenantContext.require();
         log.info("Document deletion requested: tenantId={} documentId={}", tenantId, documentId);
-        return documentService.delete(tenantId, iss(jwt), jwt.getSubject(), jwt.getClaimAsStringList("tenant_roles"), documentId);
-    }
-
-    private static String iss(Jwt jwt) {
-        Object iss = jwt.getClaims().get("iss");
-        return iss == null ? "" : iss.toString();
+        return documentService.delete(tenantId, jwt.getClaimAsStringList("tenant_roles"), documentId);
     }
 
     private static String actor(Jwt jwt) {

@@ -1,0 +1,214 @@
+<section class="admin-members">
+  <header class="admin-header">
+    <p class="eyebrow">Identity administration</p>
+    <h1>Members &amp; roles</h1>
+    <p class="intro">Manage tenant roles, invitations, and organization access. Authorization is enforced by the identity service.</p>
+  </header>
+
+  @if (mode() === 'none') {
+    <p class="notice" role="alert">This page is available to platform administrators and organization administrators only.</p>
+  } @else if (loadingTenants()) {
+    <p class="notice" role="status">Loading organizations…</p>
+  } @else if (loadError()) {
+    <div class="notice" role="alert">
+      <p>{{ loadError() }}</p>
+      <button type="button" (click)="loadTenants()">Try again</button>
+    </div>
+  } @else if (tenants().length === 0) {
+    <p class="notice" role="status">No active organizations are available for identity administration.</p>
+  } @else {
+    <div class="tenant-bar">
+      <label>
+        <span>Organization</span>
+        <select name="tenant" [ngModel]="tenantId()" (ngModelChange)="selectTenant($event)">
+          @for (tenant of tenants(); track tenant.id) {
+            <option [value]="tenant.id">{{ tenant.label }}</option>
+          }
+        </select>
+      </label>
+      <button class="secondary-button" type="button" (click)="loadTenantData()" [disabled]="loadingTenantData()">Refresh</button>
+    </div>
+
+    @if (actionError()) {
+      <p class="error" role="alert">{{ actionError() }}</p>
+    }
+    @if (confirmation()) {
+      <p class="success" role="status">{{ confirmation() }}</p>
+    }
+
+    @if (tenantDataError()) {
+      <div class="notice" role="alert">
+        <p>{{ tenantDataError() }}</p>
+        <button type="button" (click)="loadTenantData()">Try again</button>
+      </div>
+    } @else if (loadingTenantData() && roles().length === 0 && members().length === 0) {
+      <p class="notice" role="status">Loading roles and members…</p>
+    } @else {
+      <section class="panel" aria-labelledby="roles-heading">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">ROLE CATALOG</p>
+            <h2 id="roles-heading">Tenant roles <span class="count">{{ roles().length }}</span></h2>
+          </div>
+        </div>
+        @if (roles().length === 0) {
+          <p class="hint">No tenant roles exist yet. Create a role before inviting members.</p>
+        } @else {
+          <ul class="role-list">
+            @for (role of roles(); track role.id) {
+              <li>
+                <strong>{{ role.name }}</strong>
+                @if (role.description) { <span>{{ role.description }}</span> }
+              </li>
+            }
+          </ul>
+        }
+        <form class="inline-form" (ngSubmit)="createRole()">
+          <label>
+            <span>New role name</span>
+            <input
+              name="roleName"
+              type="text"
+              placeholder="ANALYST"
+              [ngModel]="newRoleName()"
+              (ngModelChange)="newRoleName.set($event)"
+            />
+          </label>
+          <label>
+            <span>Description (optional)</span>
+            <input
+              name="roleDescription"
+              type="text"
+              [ngModel]="newRoleDescription()"
+              (ngModelChange)="newRoleDescription.set($event)"
+            />
+          </label>
+          <button class="primary-button" type="submit" [disabled]="creatingRole()">
+            {{ creatingRole() ? 'Creating…' : 'Create role' }}
+          </button>
+        </form>
+      </section>
+
+      <section class="panel" aria-labelledby="invite-heading">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">INVITATION</p>
+            <h2 id="invite-heading">Invite a member</h2>
+          </div>
+        </div>
+        <form class="invite-form" (ngSubmit)="invite()">
+          <label>
+            <span>Email address</span>
+            <input
+              name="email"
+              type="email"
+              autocomplete="email"
+              placeholder="person@example.com"
+              [ngModel]="inviteEmail()"
+              (ngModelChange)="inviteEmail.set($event)"
+            />
+          </label>
+          <fieldset class="role-fieldset" [disabled]="inviting()">
+            <legend>Roles</legend>
+            @if (roles().length === 0) {
+              <p class="hint">Create a role above first.</p>
+            } @else {
+              <div class="role-options">
+                @for (role of roles(); track role.name) {
+                  <label class="role-option">
+                    <input
+                      type="checkbox"
+                      [checked]="inviteRoles().has(role.name)"
+                      (change)="toggleInviteRole(role.name, $any($event.target).checked)"
+                    />
+                    <span>{{ role.name }}</span>
+                  </label>
+                }
+              </div>
+            }
+          </fieldset>
+          <button class="primary-button" type="submit" [disabled]="inviting()">
+            {{ inviting() ? 'Sending…' : 'Send invitation' }}
+          </button>
+          <p class="hint">The invitation link is emailed to the recipient. It is never returned to this page.</p>
+        </form>
+      </section>
+
+      <section class="panel" aria-labelledby="members-heading">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">ACCESS</p>
+            <h2 id="members-heading">Members <span class="count">{{ members().length }}</span></h2>
+          </div>
+        </div>
+        @if (members().length === 0) {
+          <p class="hint">No members have been added to this organization yet.</p>
+        } @else {
+          <div class="member-list">
+            @for (member of members(); track member.membershipId) {
+              <article class="member-row">
+                <div class="member-summary">
+                  <div>
+                    <strong>{{ member.displayName }}</strong>
+                    <span>{{ member.email }}</span>
+                  </div>
+                  <span class="status-badge" [class.inactive]="member.status !== 'ACTIVE'">{{ member.status }}</span>
+                </div>
+
+                @if (editingUserId() === member.userId) {
+                  <fieldset class="role-fieldset">
+                    <legend>Roles for {{ member.email }}</legend>
+                    <div class="role-options">
+                      @for (role of roles(); track role.name) {
+                        <label class="role-option">
+                          <input
+                            type="checkbox"
+                            [checked]="editingRoles().has(role.name)"
+                            (change)="toggleEditingRole(role.name, $any($event.target).checked)"
+                          />
+                          <span>{{ role.name }}</span>
+                        </label>
+                      }
+                    </div>
+                  </fieldset>
+                  <div class="member-actions">
+                    <button class="primary-button" type="button" (click)="saveRoles(member)" [disabled]="busyKey() !== ''">
+                      {{ busyKey() === 'roles:' + member.userId ? 'Saving…' : 'Save roles' }}
+                    </button>
+                    <button class="text-button" type="button" (click)="cancelEditRoles()" [disabled]="busyKey() !== ''">Cancel</button>
+                  </div>
+                } @else {
+                  <p class="member-roles">Roles: {{ roleListText(member.roles) }}</p>
+                  @if (confirmRemoveUserId() === member.userId) {
+                    <div class="confirm-row" role="group" [attr.aria-label]="'Remove ' + member.email">
+                      <span>This removes the member’s access to this organization.</span>
+                      <button class="danger-button" type="button" (click)="remove(member)" [disabled]="busyKey() !== ''">
+                        {{ busyKey() === 'remove:' + member.userId ? 'Removing…' : 'Remove' }}
+                      </button>
+                      <button class="text-button" type="button" (click)="cancelRemove()" [disabled]="busyKey() !== ''">Cancel</button>
+                    </div>
+                  } @else {
+                    <div class="member-actions">
+                      <button class="text-button" type="button" (click)="startEditRoles(member)" [disabled]="busyKey() !== ''">Edit roles</button>
+                      @if (member.status === 'INVITED') {
+                        <button class="text-button" type="button" (click)="activate(member)" [disabled]="busyKey() !== ''">
+                          {{ busyKey() === 'activate:' + member.userId ? 'Activating…' : 'Activate' }}
+                        </button>
+                      }
+                      @if (member.status === 'ACTIVE') {
+                        <button class="text-button" type="button" (click)="disable(member)" [disabled]="busyKey() !== ''">
+                          {{ busyKey() === 'disable:' + member.userId ? 'Disabling…' : 'Disable' }}
+                        </button>
+                      }
+                      <button class="text-button remove-button" type="button" (click)="requestRemove(member)" [disabled]="busyKey() !== ''">Remove</button>
+                    </div>
+                  }
+                }
+              </article>
+            }
+          </div>
+        }
+      </section>
+    }
+  }
+</section>

@@ -4,6 +4,8 @@ import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.List;
 import javax.sql.DataSource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -37,20 +39,55 @@ class DatabaseStartupCheck implements ApplicationRunner {
     public void run(ApplicationArguments args) throws SQLException {
         String url = environment.getProperty("spring.datasource.url", "");
         // current_setting('row_security') is per session: "on" means policies are consulted.
-        String sql = "select current_user, current_setting('row_security'), "
-                + "(select count(*) from pg_policies where schemaname = 'public')";
+        // The role attributes come from pg_roles so an owner/superuser cannot silently bypass RLS.
+        String sql = "select r.rolname, current_setting('row_security'), "
+                + "(select count(*) from pg_policies where schemaname = 'public'), "
+                + "r.rolsuper, r.rolbypassrls "
+                + "from pg_roles r where r.rolname = current_user";
         try (Connection connection = dataSource.getConnection();
              Statement statement = connection.createStatement();
              ResultSet rs = statement.executeQuery(sql)) {
-            rs.next();
+            if (!rs.next()) {
+                fail(url, "application role is missing from pg_roles");
+            }
+            String role = rs.getString(1);
+            String rowSecurity = rs.getString(2);
+            int policies = rs.getInt(3);
+            boolean superuser = rs.getBoolean(4);
+            boolean bypassRls = rs.getBoolean(5);
+
+            List<String> violations = new ArrayList<>();
+            if (superuser) {
+                violations.add("SUPERUSER privilege");
+            }
+            if (bypassRls) {
+                violations.add("BYPASSRLS privilege");
+            }
+            if (!"on".equalsIgnoreCase(rowSecurity)) {
+                violations.add("row_security=" + rowSecurity);
+            }
+            if (policies <= 0) {
+                violations.add("no RLS policies in public schema");
+            }
+            if (!violations.isEmpty()) {
+                fail(url, role + " has " + String.join(", ", violations));
+            }
+
             // The URL may carry credentials in some setups, so only the host part is logged.
-            log.info("Database ready: url={} appRole={} rowSecurity={} rlsPolicies={}",
-                    stripParameters(url), rs.getString(1), rs.getString(2), rs.getInt(3));
+            log.info("Database ready: url={} appRole={} rowSecurity=on rlsPolicies={} "
+                            + "rolSuper=false rolBypassRls=false",
+                    stripParameters(url), role, policies);
         } catch (SQLException ex) {
             log.error("Startup aborted: cannot use the database as the application role ({})",
                     stripParameters(url));
             throw ex;
         }
+    }
+
+    private static void fail(String url, String reason) {
+        // Never log the URL query string: it can contain credentials.
+        log.error("Startup aborted: unsafe application role ({}) — {}", stripParameters(url), reason);
+        throw new IllegalStateException("Unsafe application role: " + reason);
     }
 
     private static String stripParameters(String url) {

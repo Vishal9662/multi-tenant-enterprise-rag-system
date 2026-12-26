@@ -28,6 +28,13 @@ public class IdentityAuditService {
                 UUID.randomUUID(), eventType, tenantId, invitationId, userId, actorUserId, reason);
     }
 
+    public void recordRole(String eventType, UUID tenantId, UUID roleId, UUID actorUserId) {
+        jdbc.update("insert into identity_audit_events "
+                        + "(id,event_type,tenant_id,role_id,actor_user_id,created_at) "
+                        + "values (?,?,?,?,?,now())",
+                UUID.randomUUID(), eventType, tenantId, roleId, actorUserId);
+    }
+
     public void recordFailure(String eventType, UUID tenantId, UUID invitationId, String reason) {
         detached.execute(status -> {
             record(eventType, tenantId, invitationId, null, null, reason);

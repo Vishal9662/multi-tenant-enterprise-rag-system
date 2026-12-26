@@ -20,10 +20,6 @@ public class TenantPurgeRepository {
                 """, String.class, tenantId);
     }
 
-    public int deleteMemberRoles(JdbcOperations jdbc, UUID tenantId) {
-        return jdbc.update("delete from tenant_member_roles where tenant_id = ?", tenantId);
-    }
-
     public int deleteDocumentAudienceRoles(JdbcOperations jdbc, UUID tenantId) {
         return jdbc.update("delete from document_audience_roles where tenant_id = ?", tenantId);
     }
@@ -38,13 +34,5 @@ public class TenantPurgeRepository {
 
     public int deleteDocuments(JdbcOperations jdbc, UUID tenantId) {
         return jdbc.update("delete from documents where tenant_id = ?", tenantId);
-    }
-
-    public int deleteMembers(JdbcOperations jdbc, UUID tenantId) {
-        return jdbc.update("delete from tenant_members where tenant_id = ?", tenantId);
-    }
-
-    public int deleteRoles(JdbcOperations jdbc, UUID tenantId) {
-        return jdbc.update("delete from tenant_roles where tenant_id = ?", tenantId);
     }
 }

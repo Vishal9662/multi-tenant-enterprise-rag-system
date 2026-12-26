@@ -70,6 +70,11 @@ vhg:
       lease: ${VHG_TENANT_OFFBOARDING_LEASE:5m}
       backoff-initial: ${VHG_TENANT_OFFBOARDING_BACKOFF_INITIAL:30s}
       backoff-max: ${VHG_TENANT_OFFBOARDING_BACKOFF_MAX:1h}
+  auth-service:
+    # Internal service-to-service calls (tenant identity cleanup during offboarding).
+    base-url: ${VHG_AUTH_SERVICE_URL:}
+    client-id: ${VHG_AUTH_SERVICE_CLIENT_ID:}
+    client-secret: ${VHG_AUTH_SERVICE_CLIENT_SECRET:}
   embedding:
     provider: ${VHG_EMBEDDING_PROVIDER:voyage}
     base-url: ${VHG_EMBEDDING_BASE_URL:https://api.voyageai.com}

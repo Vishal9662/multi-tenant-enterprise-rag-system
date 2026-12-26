@@ -1,0 +1,75 @@
+<section class="admin-tenants">
+  <header class="admin-header">
+    <p class="eyebrow">Platform administration</p>
+    <h1>Onboard an organization</h1>
+    <p class="intro">Create the organization, set up its role catalog, and email its first tenant administrator an invitation.</p>
+  </header>
+
+  @if (!isPlatformAdmin()) {
+    <p class="notice" role="alert">This page is available to platform administrators only.</p>
+  } @else {
+    @if (error()) { <p class="error" role="alert">{{ error() }}</p> }
+    @if (success()) { <p class="success" role="status">{{ success() }}</p> }
+
+    <form class="onboarding-form" (ngSubmit)="createTenant()">
+      <section class="panel" aria-labelledby="organization-heading">
+        <div class="panel-heading"><p class="eyebrow">Step 1</p><h2 id="organization-heading">Organization details</h2></div>
+        <div class="field-grid">
+          <label>Organization name
+            <input name="name" [ngModel]="name()" (ngModelChange)="name.set($event)" required maxlength="200" autocomplete="organization" />
+          </label>
+          <label>URL slug
+            <input name="slug" [ngModel]="slug()" (ngModelChange)="slug.set($event)" required maxlength="64" pattern="[a-z0-9]+([a-z0-9-]*[a-z0-9])?" placeholder="acme" />
+            <small>Lowercase letters, numbers, and hyphens.</small>
+          </label>
+          <label>External reference (optional)
+            <input name="externalId" [ngModel]="externalId()" (ngModelChange)="externalId.set($event)" maxlength="255" />
+          </label>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="roles-heading">
+        <div class="panel-heading"><p class="eyebrow">Step 2</p><h2 id="roles-heading">Initial role catalog</h2></div>
+        <p class="hint">Tenant admins always receive TENANT_ADMIN. Add custom roles to make them available for document audiences and member invitations.</p>
+        @if (roles().length > 0) {
+          <ul class="role-list">
+            @for (role of roles(); track role.name) {
+              <li><strong>{{ role.name }}</strong><span>{{ role.description || 'No description' }}</span><button class="text-button remove-button" type="button" (click)="removeRole(role.name)" aria-label="Remove {{ role.name }} role">Remove</button></li>
+            }
+          </ul>
+        }
+        <div class="role-form">
+          <label>Role name
+            <input name="roleName" [ngModel]="roleName()" (ngModelChange)="roleName.set($event)" maxlength="100" placeholder="ANALYST" />
+          </label>
+          <label>Description <span>(optional)</span>
+            <input name="roleDescription" [ngModel]="roleDescription()" (ngModelChange)="roleDescription.set($event)" maxlength="500" />
+          </label>
+          <button class="secondary-button" type="button" (click)="addRole()" [disabled]="!roleName().trim() || roles().length >= 50">Add role</button>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="admin-heading">
+        <div class="panel-heading"><p class="eyebrow">Step 3</p><h2 id="admin-heading">Initial administrator</h2></div>
+        <label class="email-field">Administrator email
+          <input name="adminEmail" type="email" [ngModel]="adminEmail()" (ngModelChange)="adminEmail.set($event)" required maxlength="320" autocomplete="email" />
+        </label>
+        <p class="hint">An invitation will be sent after organization setup. The admin receives TENANT_ADMIN automatically.</p>
+        @if (roles().length > 0) {
+          <fieldset class="role-fieldset">
+            <legend>Additional roles for this administrator</legend>
+            <div class="role-options">
+              @for (role of roles(); track role.name) {
+                <label class="role-option"><input type="checkbox" [checked]="extraAdminRoles().has(role.name)" (change)="toggleAdminRole(role.name, $any($event.target).checked)" />{{ role.name }}</label>
+              }
+            </div>
+          </fieldset>
+        }
+      </section>
+
+      <button class="primary-button" type="submit" [disabled]="submitting()">
+        {{ submitting() ? 'Creating organization…' : 'Create organization and send invitation' }}
+      </button>
+    </form>
+  }
+</section>

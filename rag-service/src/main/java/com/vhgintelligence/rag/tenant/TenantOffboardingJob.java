@@ -40,6 +40,7 @@ public class TenantOffboardingJob {
     private final TenantPurgeRepository purgeRepository;
     private final TenantJdbcExecutor tenantJdbcExecutor;
     private final DocumentObjectStore objectStore;
+    private final TenantIdentityCleanupClient identityCleanupClient;
     private final TenantOffboardingProperties properties;
 
     public TenantOffboardingJob(JdbcTemplate jdbcTemplate,
@@ -47,12 +48,14 @@ public class TenantOffboardingJob {
                                 TenantPurgeRepository purgeRepository,
                                 TenantJdbcExecutor tenantJdbcExecutor,
                                 DocumentObjectStore objectStore,
+                                TenantIdentityCleanupClient identityCleanupClient,
                                 TenantOffboardingProperties properties) {
         this.jdbcTemplate = jdbcTemplate;
         this.tenantRepository = tenantRepository;
         this.purgeRepository = purgeRepository;
         this.tenantJdbcExecutor = tenantJdbcExecutor;
         this.objectStore = objectStore;
+        this.identityCleanupClient = identityCleanupClient;
         this.properties = properties;
     }
 
@@ -88,16 +91,23 @@ public class TenantOffboardingJob {
             return;
         }
 
+        // Auth-service owns memberships, invitations, tenant roles and refresh tokens: purge them
+        // before marking the tenant DELETED so a failure leaves the tenant SUSPENDED and retryable.
+        TenantIdentityCleanupClient.CleanupResult identityCleanup;
+        try {
+            identityCleanup = identityCleanupClient.cleanup(tenant.id());
+        } catch (RuntimeException ex) {
+            recordFailure(tenant, ex);
+            return;
+        }
+
         PurgeCounts counts;
         try {
             counts = tenantJdbcExecutor.execute(TenantId.of(tenant.id()), jdbc -> {
-                int memberRoles = purgeRepository.deleteMemberRoles(jdbc, tenant.id());
                 int documentAudienceRoles = purgeRepository.deleteDocumentAudienceRoles(jdbc, tenant.id());
                 int chunks = purgeRepository.deleteChunks(jdbc, tenant.id());
                 int outboxEvents = purgeRepository.deleteOutboxEvents(jdbc, tenant.id());
                 int documents = purgeRepository.deleteDocuments(jdbc, tenant.id());
-                int members = purgeRepository.deleteMembers(jdbc, tenant.id());
-                int roles = purgeRepository.deleteRoles(jdbc, tenant.id());
                 if (tenantRepository.completeOffboarding(jdbc, tenant.id(), tenant.version(),
                         SYSTEM_ACTOR) != 1) {
                     throw new IllegalStateException(
@@ -108,7 +118,7 @@ public class TenantOffboardingJob {
                         TenantStatus.SUSPENDED.name(), TenantStatus.DELETED.name(),
                         tenant.offboardingReason(), tenant.offboardingCorrelationId(),
                         Instant.now()));
-                return new PurgeCounts(documents, chunks, outboxEvents, storageKeys.size(), memberRoles, documentAudienceRoles, members, roles);
+                return new PurgeCounts(documents, chunks, outboxEvents, storageKeys.size(), documentAudienceRoles);
             });
         } catch (RuntimeException ex) {
             recordFailure(tenant, ex);
@@ -116,11 +126,16 @@ public class TenantOffboardingJob {
         }
 
         log.info("Tenant offboarding purge completed: tenantId={} slug={} documentsPurged={} "
-                        + "chunksPurged={} outboxEventsPurged={} objectsPurged={} memberRolesPurged={} "
-                        + "documentAudienceRolesPurged={} membersPurged={} rolesPurged={} attempts={} durationMs={}",
+                        + "chunksPurged={} outboxEventsPurged={} objectsPurged={} "
+                        + "documentAudienceRolesPurged={} membershipsPurged={} invitationsPurged={} "
+                        + "authRolesPurged={} authAuthorizationsPurged={} authConsentsPurged={} "
+                        + "attempts={} durationMs={}",
                 tenant.id(), tenant.slug(), counts.documents(), counts.chunks(),
-                counts.outboxEvents(), counts.objects(), counts.memberRoles(), counts.documentAudienceRoles(),
-                counts.members(), counts.roles(), tenant.offboardAttempts() + 1,
+                counts.outboxEvents(), counts.objects(), counts.documentAudienceRoles(),
+                identityCleanup.membershipsRemoved(), identityCleanup.invitationsRemoved(),
+                identityCleanup.rolesRemoved(), identityCleanup.authorizationsRemoved(),
+                identityCleanup.consentsRemoved(),
+                tenant.offboardAttempts() + 1,
                 (System.nanoTime() - startedAt) / 1_000_000);
     }
 
@@ -150,6 +165,6 @@ public class TenantOffboardingJob {
     }
 
     private record PurgeCounts(int documents, int chunks, int outboxEvents, int objects,
-                               int memberRoles, int documentAudienceRoles, int members, int roles) {
+                               int documentAudienceRoles) {
     }
 }

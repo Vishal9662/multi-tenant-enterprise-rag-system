@@ -23,6 +23,22 @@ class BaseApplicationYamlTest {
     }
 
     @Test
+    void devProfileUsesAuthServiceJwksInsteadOfASharedSecret() throws IOException {
+        StandardEnvironment environment = new StandardEnvironment();
+        environment.getPropertySources().addFirst(new MapPropertySource("deployment-env", Map.of()));
+        environment.getPropertySources().addFirst(new YamlPropertySourceLoader()
+                .load("application-dev", new ClassPathResource("application-dev.yml")).get(0));
+
+        JwtProperties properties = Binder.get(environment)
+                .bind("vhg.security.jwt", JwtProperties.class).orElseThrow(() -> new IllegalStateException("missing binding"));
+
+        assertThat(properties.jwkSetUri()).isEqualTo("http://localhost:8083/oauth2/jwks");
+        assertThat(properties.issuer()).isEqualTo("http://localhost:8083");
+        assertThat(properties.audience()).isEqualTo("vhg-intelligence-api");
+        assertThat(properties.secret()).isNullOrEmpty();
+    }
+
+    @Test
     void bindsJwtIssuerAndAudienceFromDeploymentEnvironment() throws IOException {
         StandardEnvironment environment = environment(Map.of(
                 "VHG_JWT_ISSUER", "https://issuer.example.test",

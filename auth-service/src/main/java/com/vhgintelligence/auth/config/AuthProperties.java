@@ -13,6 +13,9 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * @param clientId        confidential BFF/OAuth client id seeded at startup
  * @param clientSecret    secret for the seeded client (encoded before storage)
  * @param redirectUris    allowed authorization-code redirect URIs for the seeded client
+ * @param serviceClientId client-credentials client id used by internal services (for example
+ *                        rag-service tenant offboarding cleanup)
+ * @param serviceClientSecret secret for the seeded service client (encoded before storage)
  * @param apiAudience     audience written to access tokens; resource services validate this value
  * @param accessTokenTtl  access token lifetime
  * @param refreshTokenTtl refresh token lifetime
@@ -25,6 +28,8 @@ public record AuthProperties(
         String clientId,
         String clientSecret,
         List<String> redirectUris,
+        String serviceClientId,
+        String serviceClientSecret,
         String apiAudience,
         Duration accessTokenTtl,
         Duration refreshTokenTtl) {

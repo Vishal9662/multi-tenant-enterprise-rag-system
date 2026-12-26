@@ -7,21 +7,15 @@ import com.vhgintelligence.rag.dto.TenantAuditResponse;
 import com.vhgintelligence.rag.dto.TenantOffboardRequest;
 import com.vhgintelligence.rag.dto.TenantResponse;
 import com.vhgintelligence.rag.dto.TenantStatusChangeRequest;
-import com.vhgintelligence.rag.persistence.TenantAuthorizationRepository;
 import com.vhgintelligence.rag.persistence.TenantRepository;
 import com.vhgintelligence.rag.tenant.TenantAuditRecord;
-import com.vhgintelligence.rag.tenant.TenantMemberRecord;
+import com.vhgintelligence.rag.tenant.TenantIdentityProvisioningClient;
+import com.vhgintelligence.rag.tenant.TenantIdentityProvisioningException;
 import com.vhgintelligence.rag.tenant.TenantRecord;
-import com.vhgintelligence.rag.tenant.TenantRoleRecord;
 import com.vhgintelligence.rag.tenant.TenantStatus;
 import java.time.Instant;
-import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
-import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -43,13 +37,13 @@ public class TenantAdminService {
 
     private final JdbcTemplate jdbcTemplate;
     private final TenantRepository tenantRepository;
-    private final TenantAuthorizationRepository tenantAuthorizationRepository;
+    private final TenantIdentityProvisioningClient provisioningClient;
 
     public TenantAdminService(JdbcTemplate jdbcTemplate, TenantRepository tenantRepository,
-                              TenantAuthorizationRepository tenantAuthorizationRepository) {
+                              TenantIdentityProvisioningClient provisioningClient) {
         this.jdbcTemplate = jdbcTemplate;
         this.tenantRepository = tenantRepository;
-        this.tenantAuthorizationRepository = tenantAuthorizationRepository;
+        this.provisioningClient = provisioningClient;
     }
 
     @Transactional
@@ -60,6 +54,7 @@ public class TenantAdminService {
         String externalId = blankToNull(request.externalId());
         UUID id = request.tenantId() == null ? UUID.randomUUID() : request.tenantId();
         Instant now = Instant.now();
+        boolean onboardingRequested = onboardingRequested(request);
 
         TenantRecord candidate = new TenantRecord(id, slug, name, TenantStatus.ACTIVE, externalId,
                 0, now, now, null, actor, actor, null, null, null, 0, null, null);
@@ -70,6 +65,13 @@ public class TenantAdminService {
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT,
                             "Tenant id or slug is already in use"));
             if (sameCreateRequest(existing, slug, name, externalId)) {
+                if (onboardingRequested) {
+                    // Retry of a create that included onboarding: re-run idempotent provisioning
+                    // so a failed or lost provisioning response can be recovered safely.
+                    log.info("Tenant create retry re-applies identity onboarding: tenantId={} slug={}",
+                            existing.id(), existing.slug());
+                    provisionTenantIdentity(existing.id(), request, actor, correlationId);
+                }
                 log.info("Tenant create retry returned existing tenant: tenantId={} slug={} status={}",
                         existing.id(), existing.slug(), existing.status());
                 return TenantResponse.from(existing);
@@ -82,48 +84,63 @@ public class TenantAdminService {
 
         tenantRepository.insertAudit(jdbcTemplate, new TenantAuditRecord(UUID.randomUUID(), id,
                 actor, "CREATE", null, TenantStatus.ACTIVE.name(), null, correlationId, now));
-        bootstrapAuthorization(id, request, actor, now);
-        log.info("Tenant created: tenantId={} slug={} status={} version={} actor={} bootstrapRoles={} bootstrapAdmin={}",
-                id, slug, TenantStatus.ACTIVE, 0, actor,
-                request.initialRoles() != null, request.initialAdmin() != null);
+        // Auth-service failures roll back tenant creation in this transaction, so a failed
+        // onboarding never leaves an orphan ACTIVE tenant in the registry.
+        if (onboardingRequested) {
+            provisionTenantIdentity(id, request, actor, correlationId);
+        }
+        log.info("Tenant created: tenantId={} slug={} status={} version={} actor={} onboarding={}",
+                id, slug, TenantStatus.ACTIVE, 0, actor, onboardingRequested);
         return TenantResponse.from(candidate);
     }
 
-    private void bootstrapAuthorization(UUID tenantId, CreateTenantRequest request, String actor, Instant now) {
-        if (request.initialRoles() == null && request.initialAdmin() == null) {
-            return;
-        }
-        jdbcTemplate.queryForObject("select set_config('app.tenant_id', ?, true)", String.class, tenantId.toString());
-        Map<String, UUID> roleIds = new LinkedHashMap<>();
-        if (request.initialRoles() != null) {
-            for (InitialTenantRoleRequest role : request.initialRoles()) {
-                String roleName = normalizeRoleName(role.name());
-                UUID roleId = UUID.randomUUID();
-                tenantAuthorizationRepository.insertRole(jdbcTemplate,
-                        new TenantRoleRecord(roleId, tenantId, roleName, blankToNull(role.description()), now, now));
-                roleIds.put(roleName, roleId);
-            }
-        }
+    private void provisionTenantIdentity(UUID tenantId, CreateTenantRequest request,
+                                         String actor, String correlationId) {
+        List<TenantIdentityProvisioningClient.RoleSpec> roles = request.initialRoles() == null
+                ? List.of()
+                : request.initialRoles().stream()
+                        .map(role -> new TenantIdentityProvisioningClient.RoleSpec(
+                                role.name(), blankToNull(role.description())))
+                        .toList();
         InitialTenantAdminRequest admin = request.initialAdmin();
-        if (admin == null) {
-            return;
+        TenantIdentityProvisioningClient.InitialAdmin initialAdmin = admin == null ? null
+                : new TenantIdentityProvisioningClient.InitialAdmin(
+                        admin.email(), admin.roleNames());
+        try {
+            TenantIdentityProvisioningClient.ProvisionResult result = provisioningClient.provision(
+                    tenantId, new TenantIdentityProvisioningClient.ProvisionRequest(roles, initialAdmin));
+            TenantIdentityProvisioningClient.AdminResult adminResult = result.initialAdmin();
+            log.info("Tenant identity onboarding completed: tenantId={} rolesCreated={} "
+                            + "initialAdminStatus={} invitationId={} actor={} correlationId={}",
+                    tenantId, result.rolesCreated(),
+                    adminResult == null ? "NONE" : adminResult.status(),
+                    adminResult == null ? null : adminResult.invitationId(),
+                    actor, correlationId);
+        } catch (TenantIdentityProvisioningException ex) {
+            int upstream = ex.upstreamStatus();
+            log.warn("Tenant identity onboarding failed: tenantId={} upstreamStatus={} actor={} "
+                            + "correlationId={} reason={}",
+                    tenantId, upstream, actor, correlationId, ex.getMessage());
+            if (upstream == 400) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "Invalid tenant onboarding roles or initial admin");
+            }
+            if (upstream == 409) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "Initial tenant admin already has an active membership with different roles");
+            }
+            if (upstream == 401 || upstream == 403) {
+                throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
+                        "Tenant identity provisioning failed");
+            }
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                    "Tenant identity provisioning is unavailable; retry with the same request");
         }
-        List<String> adminRoles = normalizeRoleNames(admin.roles());
-        for (String roleName : adminRoles) {
-            roleIds.computeIfAbsent(roleName, missing -> {
-                UUID roleId = UUID.randomUUID();
-                tenantAuthorizationRepository.insertRole(jdbcTemplate,
-                        new TenantRoleRecord(roleId, tenantId, missing, "Bootstrapped role", now, now));
-                return roleId;
-            });
-        }
-        TenantMemberRecord member = new TenantMemberRecord(UUID.randomUUID(), tenantId,
-                admin.issuer().trim(), admin.subject().trim(), blankToNull(admin.email()),
-                blankToNull(admin.displayName()), "INVITED", now, now, actor, actor);
-        tenantAuthorizationRepository.insertMember(jdbcTemplate, member);
-        List<UUID> assigned = adminRoles.stream().map(roleIds::get).toList();
-        tenantAuthorizationRepository.replaceMemberRoles(jdbcTemplate, tenantId, member.id(), assigned, actor);
-        log.info("Tenant bootstrapped: tenantId={} adminMemberId={} roles={}", tenantId, member.id(), adminRoles);
+    }
+
+    private static boolean onboardingRequested(CreateTenantRequest request) {
+        return (request.initialRoles() != null && !request.initialRoles().isEmpty())
+                || request.initialAdmin() != null;
     }
 
     @Transactional(readOnly = true)
@@ -288,24 +305,6 @@ public class TenantAdminService {
 
     private static String blankToNull(String value) {
         return value == null || value.isBlank() ? null : value.trim();
-    }
-
-    private static List<String> normalizeRoleNames(List<String> roles) {
-        if (roles == null || roles.isEmpty()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "At least one role is required");
-        }
-        Set<String> normalized = new LinkedHashSet<>();
-        for (String role : roles) {
-            normalized.add(normalizeRoleName(role));
-        }
-        return List.copyOf(normalized);
-    }
-
-    private static String normalizeRoleName(String role) {
-        if (role == null || role.isBlank()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Role name is required");
-        }
-        return role.trim().toUpperCase(Locale.ROOT);
     }
 
     private static ResponseStatusException versionConflict(UUID tenantId, int expected, int actual) {

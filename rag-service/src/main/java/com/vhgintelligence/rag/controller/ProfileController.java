@@ -3,7 +3,10 @@ package com.vhgintelligence.rag.controller;
 import com.vhgintelligence.rag.config.AdminSecurityProperties;
 import com.vhgintelligence.rag.dto.ProfileResponse;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.security.core.GrantedAuthority;
@@ -30,18 +33,19 @@ public class ProfileController {
                 .toList();
         boolean admin = authorities.contains(adminProperties.requiredAuthority());
         String tenantId = authentication.getToken().getClaimAsString("tenant_id");
-        List<String> roles = authentication.getToken().getClaimAsStringList("tenant_roles");
-        if (roles == null) {
-            roles = authorities.stream()
-                    .filter(a -> a.startsWith("ROLE_"))
-                    .map(a -> a.substring("ROLE_".length()))
-                    .sorted()
-                    .toList();
-        } else {
-            roles = roles.stream().filter(r -> r != null && !r.isBlank()).map(String::trim).sorted().toList();
-        }
-        log.debug("Profile requested: subjectPresent={} tenantPresent={} admin={}",
-                authentication.getToken().getSubject() != null, tenantId != null, admin);
+        // D33: tenant roles come only from the tenant_roles claim. Platform roles (ROLE_*) must
+        // never leak into the tenant role list, and an absent claim means no tenant roles.
+        List<String> claimedRoles = authentication.getToken().getClaimAsStringList("tenant_roles");
+        List<String> roles = claimedRoles == null ? List.of() : claimedRoles.stream()
+                .filter(Objects::nonNull)
+                .map(String::trim)
+                .filter(role -> !role.isEmpty())
+                .map(role -> role.toUpperCase(Locale.ROOT))
+                .distinct()
+                .sorted(Comparator.naturalOrder())
+                .toList();
+        log.debug("Profile requested: subjectPresent={} tenantPresent={} admin={} tenantRoleCount={}",
+                authentication.getToken().getSubject() != null, tenantId != null, admin, roles.size());
         return new ProfileResponse(authentication.getToken().getSubject(), tenantId, admin, roles);
     }
 }

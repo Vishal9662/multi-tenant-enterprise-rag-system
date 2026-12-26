@@ -42,6 +42,8 @@ class InvitationEmailIntegrationTest extends AuthIntegrationTest {
     @BeforeEach
     void setUp() throws Exception {
         mailer.reset();
+        ensureRole("TENANT-USER");
+        ensureRole("TENANT-ADMIN");
         tenantId = UUID.randomUUID();
         adminId = UUID.randomUUID();
         adminEmail = "admin-" + UUID.randomUUID() + "@example.com";
@@ -150,6 +152,14 @@ class InvitationEmailIntegrationTest extends AuthIntegrationTest {
                         new InvitePayload(email, roles))))
                 .build();
         return client.send(request, HttpResponse.BodyHandlers.ofString());
+    }
+
+    private void ensureRole(String roleName) {
+        if (jdbc.query("select id from roles where scope='TENANT' and name=?",
+                (rs, row) -> UUID.fromString(rs.getString("id")), roleName).isEmpty()) {
+            jdbc.update("insert into roles (id,scope,name,description,created_at) values (?,'TENANT',?,'t',now())",
+                    UUID.randomUUID(), roleName);
+        }
     }
 
     private String token(String subject, List<String> roles) {

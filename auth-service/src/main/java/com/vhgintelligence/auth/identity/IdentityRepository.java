@@ -37,6 +37,12 @@ public class IdentityRepository {
                 (rs, i) -> rs.getString("name"), userId);
     }
 
+    public Optional<MembershipView> findMembership(UUID userId, UUID tenantId) {
+        return findMemberships(userId).stream()
+                .filter(membership -> tenantId.equals(membership.tenantId()))
+                .findFirst();
+    }
+
     public List<MembershipView> findMemberships(UUID userId) {
         List<Map<String, Object>> rows = jdbc.queryForList(
                 "select m.id as membership_id, m.tenant_id, m.status, r.name as role_name "
@@ -60,6 +66,21 @@ public class IdentityRepository {
         }
         log.debug("Loaded memberships for userId={}: count={}", userId, result.size());
         return result;
+    }
+
+    public Optional<UUID> findSelectedTenantId(UUID userId) {
+        List<UUID> rows = jdbc.query("select selected_tenant_id from users where id = ?",
+                (rs, i) -> rs.getObject("selected_tenant_id", UUID.class), userId);
+        return rows.stream().filter(java.util.Objects::nonNull).findFirst();
+    }
+
+    public void updateSelectedTenant(UUID userId, UUID tenantId) {
+        int updated = jdbc.update(
+                "update users set selected_tenant_id = ?, updated_at = now() where id = ?",
+                tenantId, userId);
+        if (updated != 1) {
+            throw new IllegalStateException("User not found while updating tenant selection: " + userId);
+        }
     }
 
     private static UserIdentity mapUser(ResultSet rs) throws SQLException {

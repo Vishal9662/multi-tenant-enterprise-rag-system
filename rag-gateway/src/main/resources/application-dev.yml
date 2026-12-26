@@ -10,8 +10,9 @@ vhg:
     ui-base-url: ${VHG_UI_ORIGIN:http://localhost:4200}
   security:
     jwt:
-      secret: ${VHG_JWT_SECRET:vhg-local-dev-secret-please-change-32bytes}
-      issuer: ${VHG_JWT_ISSUER:vhg-intelligence-dev}
+      # Local auth-service is the issuer in application-dev.yml.
+      jwk-set-uri: ${VHG_JWT_JWK_SET_URI:http://localhost:8083/oauth2/jwks}
+      issuer: ${VHG_JWT_ISSUER:http://localhost:8083}
       audience: ${VHG_JWT_AUDIENCE:vhg-intelligence-api}
     cors:
       allowed-origins:

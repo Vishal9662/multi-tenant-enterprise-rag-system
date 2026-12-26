@@ -1,8 +1,8 @@
 import { Component, inject, OnInit } from '@angular/core';
 import { RouterOutlet } from '@angular/router';
 import { AuthSession } from './auth-session';
-import { WelcomePage } from './welcome-page';
-import { InvitationAcceptance } from './invitation-acceptance';
+import { WelcomePage } from './components/welcome-page-component/welcome-page.component';
+import { InvitationAcceptance } from './components/invitation-acceptance-component/invitation-acceptance.component';
 
 @Component({
   selector: 'app-root',

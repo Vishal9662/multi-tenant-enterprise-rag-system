@@ -37,8 +37,7 @@ public class ChunkSearchRepository {
                  where c.tenant_id = ? and c.embedding is not null and d.status = 'READY'
                    and exists (
                        select 1 from document_audience_roles dar
-                       join tenant_roles r on r.id = dar.role_id and r.tenant_id = dar.tenant_id
-                      where dar.tenant_id = ? and dar.document_id = d.id and r.name in (%s))
+                        where dar.tenant_id = ? and dar.document_id = d.id and dar.role_name in (%s))
                  order by c.embedding <=> ?::vector
                  limit ?
                 """.formatted(placeholders), ROW_MAPPER, args);

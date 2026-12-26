@@ -11,8 +11,11 @@ import java.util.UUID;
  * Admin request to register a tenant. Supplying the id makes retries idempotent: the same id and
  * attributes return the existing record instead of creating a second row.
  *
- * <p>Optional bootstrap fields create the initial tenant role catalog and pre-invite the first
- * tenant admin in the same transaction as tenant creation.
+ * <p>Optional onboarding fields are provisioned in auth-service after the tenant metadata is
+ * written: custom tenant roles ({@code initialRoles}) and the initial tenant administrator
+ * invitation ({@code initialAdmin}). Auth-service is the single source of truth for roles,
+ * memberships, and invitations (D33); the raw invitation token is emailed by auth-service and is
+ * never returned by this API.
  */
 public record CreateTenantRequest(
         UUID tenantId,
@@ -24,6 +27,6 @@ public record CreateTenantRequest(
                         + "with a letter or digit")
         String slug,
         @Size(max = 255) String externalId,
-        List<@Valid InitialTenantRoleRequest> initialRoles,
+        @Size(max = 50) List<@Valid InitialTenantRoleRequest> initialRoles,
         @Valid InitialTenantAdminRequest initialAdmin) {
 }

@@ -9,6 +9,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
+import org.springframework.security.oauth2.core.OAuth2Error;
 import org.springframework.security.oauth2.server.authorization.OAuth2TokenType;
 import org.springframework.security.oauth2.server.authorization.token.JwtEncodingContext;
 import org.springframework.security.oauth2.server.authorization.token.OAuth2TokenCustomizer;
@@ -16,21 +18,25 @@ import org.springframework.stereotype.Component;
 
 /**
  * Adds VHG identity claims to access tokens. Roles come from auth-owned membership data.
- * tenant_id/tenant_roles are included only when the authenticated principal has exactly one ACTIVE
- * tenant membership (v1 deterministic selection; multi-tenant selection is a follow-up).
+ * tenant_id/tenant_roles are included when the principal has one ACTIVE tenant membership, or for
+ * multiple ACTIVE memberships when the user has stored a valid server-side tenant selection.
+ * Disabled or unverified identities are denied here, which also closes refresh-token renewal.
  */
 @Component
 public class VhgTokenCustomizer implements OAuth2TokenCustomizer<JwtEncodingContext> {
 
     private static final Logger log = LoggerFactory.getLogger(VhgTokenCustomizer.class);
     private final IdentityRepository identities;
+    private final TenantSelectionResolver selections;
     private final String apiAudience;
 
-    public VhgTokenCustomizer(IdentityRepository identities, AuthProperties properties) {
+    public VhgTokenCustomizer(IdentityRepository identities, TenantSelectionResolver selections,
+                              AuthProperties properties) {
         if (properties == null || properties.apiAudience() == null || properties.apiAudience().isBlank()) {
             throw new IllegalStateException("vhg.auth.api-audience must be configured");
         }
         this.identities = identities;
+        this.selections = selections;
         this.apiAudience = properties.apiAudience();
         log.info("Configured access-token audience: {}", apiAudience);
     }
@@ -51,6 +57,12 @@ public class VhgTokenCustomizer implements OAuth2TokenCustomizer<JwtEncodingCont
             return;
         }
         identities.findByEmail(email).ifPresent(user -> {
+            if (!"ACTIVE".equals(user.status()) || !user.emailVerified()) {
+                log.warn("Denied token issuance for inactive identity: userId={} status={} emailVerified={}",
+                        user.id(), user.status(), user.emailVerified());
+                throw new OAuth2AuthenticationException(
+                        new OAuth2Error("invalid_grant", "Account is not active", null));
+            }
             context.getClaims().claim("vhg_user_id", user.id().toString());
             context.getClaims().claim("email", user.email());
 
@@ -61,11 +73,9 @@ public class VhgTokenCustomizer implements OAuth2TokenCustomizer<JwtEncodingCont
                 context.getClaims().claim("roles", new ArrayList<>(platformRoles));
             }
 
-            List<MembershipView> active = identities.findMemberships(user.id()).stream()
-                    .filter(m -> "ACTIVE".equals(m.status()))
-                    .toList();
-            if (active.size() == 1) {
-                MembershipView m = active.get(0);
+            TenantSelectionResolver.Resolved resolved = selections.resolve(user.id());
+            if (resolved.selected().isPresent()) {
+                MembershipView m = resolved.selected().get();
                 context.getClaims().claim("tenant_id", m.tenantId().toString());
                 // Always emit tenant_roles for a selected tenant so resource services can trust the claim.
                 context.getClaims().claim("tenant_roles", new ArrayList<>(m.roles()));
@@ -73,7 +83,7 @@ public class VhgTokenCustomizer implements OAuth2TokenCustomizer<JwtEncodingCont
                         user.id(), m.tenantId(), platformRoles.size(), m.roles().size());
             } else {
                 log.info("Issued access token claims without tenant selection: userId={} activeMemberships={} platformRoles={}",
-                        user.id(), active.size(), platformRoles.size());
+                        user.id(), resolved.activeMemberships(), platformRoles.size());
             }
         });
     }

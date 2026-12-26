@@ -1,0 +1,50 @@
+<section class="upload-panel" aria-labelledby="upload-heading">
+  <div class="upload-copy">
+    <p class="eyebrow">ADD A SOURCE</p>
+    <h2 id="upload-heading">Upload a document</h2>
+    <p>Files are checked for duplicates and processed before they appear in answers.</p>
+  </div>
+
+  @if (!tenantSelected()) {
+    <div class="alert info-alert" role="status">Choose an organization in the top bar before uploading.</div>
+  } @else if (availableRoles().length === 0) {
+    <div class="alert info-alert" role="status">Your organization has not assigned an audience role to this account. Ask an organization administrator for access.</div>
+  } @else {
+    <div class="upload-controls">
+      <div class="file-picker-row">
+        <label class="file-picker" for="document-file">
+          <span aria-hidden="true">＋</span>
+          <span>{{ selectedFile()?.name ?? 'Choose a file' }}</span>
+          <input id="document-file" type="file" (change)="fileSelected.emit($event)" [disabled]="uploading()" />
+        </label>
+        @if (selectedFile(); as file) { <span class="file-size">{{ file.size | number }} bytes</span> }
+      </div>
+
+      <fieldset class="audience-fieldset" [disabled]="uploading()">
+        <legend>Who can use this document?</legend>
+        <p class="field-hint">Choose at least one role. Access is enforced by the service.</p>
+        <div class="role-options">
+          @for (role of availableRoles(); track role) {
+            <label class="role-option">
+              <input type="checkbox" [checked]="selectedRoles().has(role)" (change)="onRoleChange(role, $event)" />
+              <span>{{ role.replaceAll('_', ' ') }}</span>
+            </label>
+          }
+        </div>
+      </fieldset>
+
+      <div class="upload-actions">
+        <button class="primary-button" type="button" (click)="uploadRequested.emit()" [disabled]="!selectedFile() || selectedRoles().size === 0 || uploading()">
+          {{ uploading() ? 'Uploading…' : 'Upload document' }}
+        </button>
+        @if (uploading()) {
+          <span class="progress-label">{{ uploadProgress() === null ? 'Uploading securely…' : uploadProgress() + '%' }}</span>
+        }
+      </div>
+      @if (uploading()) {
+        <progress class="upload-progress" max="100" [value]="uploadProgress()" aria-label="Document upload progress"></progress>
+      }
+      @if (uploadError()) { <p class="alert error-alert" role="alert">{{ uploadError() }}</p> }
+    </div>
+  }
+</section>
