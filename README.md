@@ -59,26 +59,25 @@ The `rag-service` owns authenticated APIs, tenant and document lifecycle, author
 
 ```mermaid
 sequenceDiagram
-    actor User
+    participant User
     participant Gateway as API Gateway
-    participant Service as RAG Service
-    participant Registry as Tenant registry
-    participant DB as PostgreSQL with RLS
+    participant RagService as RAG Service
+    participant TenantRegistry as Tenant registry
+    participant Database as PostgreSQL with RLS
 
-    User->>Gateway: API request + HttpOnly session cookie
+    User->>Gateway: Send request with session cookie
     Gateway->>Gateway: Resolve BFF session and access token
     Gateway->>Gateway: Validate token signature and claims
-    Note over Gateway: Admin routes also require the configured platform-admin role
-    Gateway->>Service: Forward request + access token; remove client tenant header
-    Service->>Service: Independently validate bearer token
-    Service->>Service: Read tenant_id and tenant_roles from validated token claims
-    Service->>Registry: Require tenant status ACTIVE
-    Registry-->>Service: Tenant is active
-    Service->>DB: Open tenant-scoped transaction
-    Note over DB: SET LOCAL app.tenant_id, so RLS limits visible rows
-    Service->>DB: Apply claim roles to document-audience checks
-    DB-->>Service: Authorized result
-    Service-->>Gateway: API response
+    Note over Gateway: Admin routes require the platform admin role
+    Gateway->>RagService: Forward request with access token
+    RagService->>RagService: Validate token and read tenant and role claims
+    RagService->>TenantRegistry: Check tenant status
+    TenantRegistry-->>RagService: Tenant is active
+    RagService->>Database: Open tenant scoped transaction
+    Note over Database: Row level security limits rows to this tenant
+    RagService->>Database: Apply role claims to document audience checks
+    Database-->>RagService: Authorized result
+    RagService-->>Gateway: API response
     Gateway-->>User: Response
 ```
 

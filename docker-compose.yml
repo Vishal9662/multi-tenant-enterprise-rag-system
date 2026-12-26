@@ -140,27 +140,6 @@ services:
       - vhg-kafka-data:/var/lib/kafka/data
     restart: unless-stopped
 
-  embedding-model:
-    # Optional offline fallback. Not started by default: `docker compose --profile local-embedding up`.
-    profiles: ["local-embedding"]
-    build:
-      context: ./embedding-service
-    container_name: vhg-embedding-model
-    environment:
-      EMBEDDING_MODEL_ID: ${VHG_LOCAL_EMBEDDING_MODEL:-BAAI/bge-m3}
-      EMBEDDING_MODEL_REVISION: ${VHG_EMBEDDING_MODEL_REVISION:-5617a9f61b028005a4858fdac845db406aefb181}
-    ports:
-      - "127.0.0.1:${VHG_EMBEDDING_PORT:-8082}:8000"
-    volumes:
-      - vhg-embedding-model-cache:/models
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
-      interval: 15s
-      timeout: 5s
-      retries: 20
-      start_period: 180s
-    restart: unless-stopped
-
   rag-service:
     build:
       context: .
@@ -282,5 +261,4 @@ volumes:
   vhg-postgres-data:
   vhg-seaweedfs-data:
   vhg-kafka-data:
-  vhg-embedding-model-cache:
   vhg-gateway-session-data:
